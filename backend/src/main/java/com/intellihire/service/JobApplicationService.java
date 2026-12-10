@@ -7,13 +7,20 @@ import com.intellihire.entity.ApplicationStatus;
 import com.intellihire.entity.Candidate;
 import com.intellihire.entity.JobApplication;
 import com.intellihire.entity.JobDescription;
+import com.intellihire.entity.Recruiter;
 import com.intellihire.entity.Resume;
 import com.intellihire.repository.CandidateRepository;
 import com.intellihire.repository.JobApplicationRepository;
 import com.intellihire.repository.JobDescriptionRepository;
 import com.intellihire.repository.ResumeRepository;
 import jakarta.persistence.EntityNotFoundException;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,10 +31,34 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class JobApplicationService {
 
+    private static final Map<ApplicationStatus, Set<ApplicationStatus>> ALLOWED_STATUS_TRANSITIONS =
+            buildAllowedStatusTransitions();
+
     private final JobApplicationRepository jobApplicationRepository;
     private final CandidateRepository candidateRepository;
     private final JobDescriptionRepository jobDescriptionRepository;
     private final ResumeRepository resumeRepository;
+
+    private static Map<ApplicationStatus, Set<ApplicationStatus>> buildAllowedStatusTransitions() {
+        Map<ApplicationStatus, Set<ApplicationStatus>> transitions = new EnumMap<>(ApplicationStatus.class);
+        transitions.put(ApplicationStatus.APPLIED, Set.of(
+                ApplicationStatus.SHORTLISTED,
+                ApplicationStatus.INTERVIEW,
+                ApplicationStatus.REJECTED
+        ));
+        transitions.put(ApplicationStatus.SHORTLISTED, Set.of(
+                ApplicationStatus.INTERVIEW,
+                ApplicationStatus.SELECTED,
+                ApplicationStatus.REJECTED
+        ));
+        transitions.put(ApplicationStatus.INTERVIEW, Set.of(
+                ApplicationStatus.SELECTED,
+                ApplicationStatus.REJECTED
+        ));
+        transitions.put(ApplicationStatus.SELECTED, Set.of());
+        transitions.put(ApplicationStatus.REJECTED, Set.of());
+        return transitions;
+    }
 
     /**
      * Constructs a {@code JobApplicationService} with all required repositories.
@@ -98,13 +129,18 @@ public class JobApplicationService {
     }
 
     /**
-     * Retrieves all job applications.
+     * Retrieves all job applications visible to the caller.
+     * Authenticated non-admin recruiters receive only applications for their own jobs.
      *
      * @return list of {@link JobApplicationResponseDTO}
      */
     @Transactional(readOnly = true)
     public List<JobApplicationResponseDTO> getAllApplications() {
-        return jobApplicationRepository.findAll().stream()
+        String recruiterEmail = getAuthenticatedRecruiterEmailIfNotAdmin();
+        List<JobApplication> applications = recruiterEmail != null
+                ? jobApplicationRepository.findByJobDescriptionRecruiterUserEmailIgnoreCase(recruiterEmail)
+                : jobApplicationRepository.findAll();
+        return applications.stream()
                 .map(this::toResponseDTO)
                 .toList();
     }
@@ -118,6 +154,7 @@ public class JobApplicationService {
     @Transactional(readOnly = true)
     public JobApplicationResponseDTO getApplicationById(Long id) {
         JobApplication application = getApplicationEntity(id);
+        enforceRecruiterOwnership(application.getJobDescription());
         return toResponseDTO(application);
     }
 
@@ -147,7 +184,12 @@ public class JobApplicationService {
     @Transactional(readOnly = true)
     public List<JobApplicationResponseDTO> getApplicationsByJob(Long jobId) {
         Long validJobId = requirePositiveId(jobId, "Job ID");
-        if (!jobDescriptionRepository.existsById(validJobId)) {
+        String recruiterEmail = getAuthenticatedRecruiterEmailIfNotAdmin();
+        if (recruiterEmail != null) {
+            JobDescription job = jobDescriptionRepository.findById(validJobId)
+                    .orElseThrow(() -> new EntityNotFoundException("Job description not found with id: " + validJobId));
+            enforceRecruiterOwnership(job);
+        } else if (!jobDescriptionRepository.existsById(validJobId)) {
             throw new EntityNotFoundException("Job description not found with id: " + validJobId);
         }
         return jobApplicationRepository.findByJobDescriptionId(validJobId).stream()
@@ -156,7 +198,7 @@ public class JobApplicationService {
     }
 
     /**
-     * Updates the status of an existing job application.
+     * Updates the status of an existing job application according to the authorized workflow.
      *
      * @param id      application ID
      * @param request status update payload
@@ -168,7 +210,13 @@ public class JobApplicationService {
             throw new IllegalArgumentException("Application status must not be null");
         }
         JobApplication application = getApplicationEntity(id);
-        application.setStatus(request.getStatus());
+        enforceRecruiterOwnership(application.getJobDescription());
+
+        ApplicationStatus currentStatus = application.getStatus();
+        ApplicationStatus nextStatus = request.getStatus();
+        validateStatusTransition(currentStatus, nextStatus);
+
+        application.setStatus(nextStatus);
         JobApplication saved = jobApplicationRepository.save(application);
         return toResponseDTO(saved);
     }
@@ -216,5 +264,45 @@ public class JobApplicationService {
                 application.getAppliedAt(),
                 application.getUpdatedAt()
         );
+    }
+
+    private void validateStatusTransition(ApplicationStatus currentStatus, ApplicationStatus nextStatus) {
+        if (currentStatus == null || currentStatus == nextStatus) {
+            return;
+        }
+        Set<ApplicationStatus> allowedTargets = ALLOWED_STATUS_TRANSITIONS.getOrDefault(currentStatus, Set.of());
+        if (!allowedTargets.contains(nextStatus)) {
+            throw new IllegalArgumentException(
+                    "Invalid application status transition from " + currentStatus + " to " + nextStatus
+            );
+        }
+    }
+
+    private void enforceRecruiterOwnership(JobDescription job) {
+        String recruiterEmail = getAuthenticatedRecruiterEmailIfNotAdmin();
+        if (recruiterEmail == null) {
+            return;
+        }
+        Recruiter owner = job == null ? null : job.getRecruiter();
+        if (owner == null || owner.getUser() == null || !owner.getUser().getEmail().equalsIgnoreCase(recruiterEmail)) {
+            throw new AccessDeniedException(
+                    "You do not have permission to access or modify applications for another recruiter's job"
+            );
+        }
+    }
+
+    private String getAuthenticatedRecruiterEmailIfNotAdmin() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return null;
+        }
+        boolean isAdmin = authentication.getAuthorities().stream()
+                .anyMatch(auth -> "ROLE_ADMIN".equals(auth.getAuthority()));
+        if (isAdmin) {
+            return null;
+        }
+        boolean isRecruiter = authentication.getAuthorities().stream()
+                .anyMatch(auth -> "ROLE_RECRUITER".equals(auth.getAuthority()));
+        return isRecruiter ? authentication.getName() : null;
     }
 }

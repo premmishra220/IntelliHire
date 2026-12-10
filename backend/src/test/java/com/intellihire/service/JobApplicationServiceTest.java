@@ -16,7 +16,10 @@ import com.intellihire.entity.ApplicationStatus;
 import com.intellihire.entity.Candidate;
 import com.intellihire.entity.JobApplication;
 import com.intellihire.entity.JobDescription;
+import com.intellihire.entity.Recruiter;
 import com.intellihire.entity.Resume;
+import com.intellihire.entity.Role;
+import com.intellihire.entity.User;
 import com.intellihire.repository.CandidateRepository;
 import com.intellihire.repository.JobApplicationRepository;
 import com.intellihire.repository.JobDescriptionRepository;
@@ -25,8 +28,13 @@ import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 class JobApplicationServiceTest {
 
@@ -38,6 +46,7 @@ class JobApplicationServiceTest {
 
     @BeforeEach
     void setUp() {
+        SecurityContextHolder.clearContext();
         jobApplicationRepository = mock(JobApplicationRepository.class);
         candidateRepository = mock(CandidateRepository.class);
         jobDescriptionRepository = mock(JobDescriptionRepository.class);
@@ -48,6 +57,11 @@ class JobApplicationServiceTest {
                 jobDescriptionRepository,
                 resumeRepository
         );
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
     }
 
     @Test
@@ -212,6 +226,58 @@ class JobApplicationServiceTest {
         assertThatThrownBy(() -> jobApplicationService.updateApplicationStatus(10L, new ApplicationStatusUpdateDTO(null)))
                 .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(candidateRepository, jobDescriptionRepository, resumeRepository);
+    }
+
+    @Test
+    void updateApplicationStatus_rejectsInvalidWorkflowTransitions() {
+        Candidate candidate = sampleCandidate(1L, "Prem Mishra", "prem@example.com");
+        JobDescription job = sampleJob(2L, "Java Backend Developer", "Google");
+        Resume resume = sampleResume(6L, "Prem_Resume.pdf", candidate);
+        JobApplication rejectedApp = sampleApplication(10L, candidate, job, resume, ApplicationStatus.REJECTED);
+
+        when(jobApplicationRepository.findById(10L)).thenReturn(Optional.of(rejectedApp));
+
+        assertThatThrownBy(() -> jobApplicationService.updateApplicationStatus(
+                10L, new ApplicationStatusUpdateDTO(ApplicationStatus.SELECTED)
+        ))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid application status transition");
+    }
+
+    @Test
+    void recruiterOwnership_enforcesScopedAccessAndBlocksCrossRecruiterModification() {
+        User ownerUser = new User("R1", "r1@acme.com", "hash", Role.RECRUITER);
+        Recruiter owner = new Recruiter(ownerUser, "Acme", null, null, null, null, null, null);
+        owner.setId(1L);
+
+        Candidate candidate = sampleCandidate(1L, "Prem Mishra", "prem@example.com");
+        JobDescription ownedJob = sampleJob(2L, "Java Backend Developer", "Acme");
+        ownedJob.setRecruiter(owner);
+        Resume resume = sampleResume(6L, "Prem_Resume.pdf", candidate);
+        JobApplication application = sampleApplication(10L, candidate, ownedJob, resume, ApplicationStatus.APPLIED);
+
+        when(jobApplicationRepository.findById(10L)).thenReturn(Optional.of(application));
+        when(jobDescriptionRepository.findById(2L)).thenReturn(Optional.of(ownedJob));
+        when(jobApplicationRepository.findByJobDescriptionRecruiterUserEmailIgnoreCase("r1@acme.com"))
+                .thenReturn(List.of(application));
+
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "r1@acme.com", null, List.of(new SimpleGrantedAuthority("ROLE_RECRUITER"))
+        ));
+        assertThat(jobApplicationService.getAllApplications()).hasSize(1);
+        assertThat(jobApplicationService.getApplicationById(10L).getId()).isEqualTo(10L);
+
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "r2@other.com", null, List.of(new SimpleGrantedAuthority("ROLE_RECRUITER"))
+        ));
+        assertThatThrownBy(() -> jobApplicationService.getApplicationById(10L))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> jobApplicationService.getApplicationsByJob(2L))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> jobApplicationService.updateApplicationStatus(
+                10L, new ApplicationStatusUpdateDTO(ApplicationStatus.SHORTLISTED)
+        ))
+                .isInstanceOf(AccessDeniedException.class);
     }
 
     private Candidate sampleCandidate(Long id, String name, String email) {

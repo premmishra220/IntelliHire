@@ -2,6 +2,8 @@ package com.intellihire.repository;
 
 import com.intellihire.entity.JobDescription;
 import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 /**
@@ -24,4 +26,13 @@ public interface JobDescriptionRepository extends JpaRepository<JobDescription, 
      * @return list of matching {@link JobDescription} entities
      */
     List<JobDescription> findByJobTitleContainingIgnoreCase(String jobTitle);
+
+    /**
+     * Finds paginated job descriptions owned by the specified recruiter.
+     *
+     * @param recruiterId ID of the owning recruiter
+     * @param pageable    pagination and sorting configuration
+     * @return page of {@link JobDescription} entities
+     */
+    Page<JobDescription> findByRecruiterId(Long recruiterId, Pageable pageable);
 }

@@ -9,12 +9,21 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.intellihire.entity.JobDescription;
+import com.intellihire.entity.Recruiter;
+import com.intellihire.entity.Role;
+import com.intellihire.entity.User;
 import com.intellihire.repository.JobDescriptionRepository;
+import com.intellihire.repository.RecruiterRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
 import java.util.Optional;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 class JobDescriptionServiceTest {
 
@@ -23,8 +32,14 @@ class JobDescriptionServiceTest {
 
     @BeforeEach
     void setUp() {
+        SecurityContextHolder.clearContext();
         jobDescriptionRepository = mock(JobDescriptionRepository.class);
         jobDescriptionService = new JobDescriptionService(jobDescriptionRepository);
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
     }
 
     @Test
@@ -116,5 +131,43 @@ class JobDescriptionServiceTest {
 
         assertThat(jobDescriptionService.searchByCompany("  Google  ")).containsExactly(job);
         assertThat(jobDescriptionService.searchByTitle("  Java  ")).containsExactly(job);
+    }
+
+    @Test
+    void recruiterOwnership_linksOnCreateAndBlocksCrossRecruiterEdits() {
+        RecruiterRepository recruiterRepository = mock(RecruiterRepository.class);
+        JobDescriptionService ownedService = new JobDescriptionService(jobDescriptionRepository, recruiterRepository);
+
+        User ownerUser = new User("Recruiter One", "r1@acme.com", "hash", Role.RECRUITER);
+        Recruiter ownerRecruiter = new Recruiter(ownerUser, "Acme AI", null, null, null, null, null, null);
+        ownerRecruiter.setId(1L);
+
+        when(recruiterRepository.findByUserEmailIgnoreCase("r1@acme.com")).thenReturn(Optional.of(ownerRecruiter));
+        when(jobDescriptionRepository.save(any(JobDescription.class))).thenAnswer(inv -> {
+            JobDescription j = inv.getArgument(0);
+            j.setId(50L);
+            return j;
+        });
+
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "r1@acme.com", null, List.of(new SimpleGrantedAuthority("ROLE_RECRUITER"))
+        ));
+
+        JobDescription created = ownedService.createJob(
+                new JobDescription("Java Engineer", null, "Build REST APIs", "Java", "2 yrs", "Pune", "Full Time")
+        );
+        assertThat(created.getRecruiter()).isEqualTo(ownerRecruiter);
+        assertThat(created.getCompanyName()).isEqualTo("Acme AI");
+
+        when(jobDescriptionRepository.findById(50L)).thenReturn(Optional.of(created));
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "r2@other.com", null, List.of(new SimpleGrantedAuthority("ROLE_RECRUITER"))
+        ));
+
+        JobDescription update = new JobDescription("Updated", "Other", "Desc", "Java", "2 yrs", "Pune", "Full Time");
+        assertThatThrownBy(() -> ownedService.updateJob(50L, update))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> ownedService.deleteJob(50L))
+                .isInstanceOf(AccessDeniedException.class);
     }
 }

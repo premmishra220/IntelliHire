@@ -1,9 +1,15 @@
 package com.intellihire.service;
 
 import com.intellihire.entity.JobDescription;
+import com.intellihire.entity.Recruiter;
 import com.intellihire.repository.JobDescriptionRepository;
+import com.intellihire.repository.RecruiterRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -14,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class JobDescriptionService {
 
     private final JobDescriptionRepository jobDescriptionRepository;
+    private final RecruiterRepository recruiterRepository;
 
     /**
      * Constructs a {@code JobDescriptionService} with its required repository dependency.
@@ -21,11 +28,24 @@ public class JobDescriptionService {
      * @param jobDescriptionRepository repository used for job description CRUD and search queries
      */
     public JobDescriptionService(JobDescriptionRepository jobDescriptionRepository) {
+        this(jobDescriptionRepository, null);
+    }
+
+    /**
+     * Constructs a {@code JobDescriptionService} with optional recruiter ownership resolution.
+     */
+    @Autowired
+    public JobDescriptionService(
+            JobDescriptionRepository jobDescriptionRepository,
+            RecruiterRepository recruiterRepository
+    ) {
         this.jobDescriptionRepository = jobDescriptionRepository;
+        this.recruiterRepository = recruiterRepository;
     }
 
     /**
      * Validates, normalizes, and persists a new {@link JobDescription}.
+     * When invoked by an authenticated {@code RECRUITER}, links the job to the recruiter's profile.
      *
      * @param job job description details to create
      * @return the persisted {@link JobDescription} with generated ID and timestamp
@@ -36,6 +56,14 @@ public class JobDescriptionService {
         validateJobInput(job);
         JobDescription newJob = new JobDescription();
         applyNormalizedFields(newJob, job);
+
+        Recruiter owningRecruiter = resolveOwningRecruiterForCreate();
+        if (owningRecruiter != null) {
+            newJob.setRecruiter(owningRecruiter);
+            if (newJob.getCompanyName() == null) {
+                newJob.setCompanyName(owningRecruiter.getCompanyName());
+            }
+        }
         return jobDescriptionRepository.save(newJob);
     }
 
@@ -78,6 +106,7 @@ public class JobDescriptionService {
     @Transactional
     public JobDescription updateJob(Long id, JobDescription updatedJob) {
         JobDescription existingJob = getJobById(id);
+        enforceRecruiterOwnership(existingJob);
         validateJobInput(updatedJob);
         applyNormalizedFields(existingJob, updatedJob);
         return jobDescriptionRepository.save(existingJob);
@@ -93,6 +122,7 @@ public class JobDescriptionService {
     @Transactional
     public void deleteJob(Long id) {
         JobDescription existingJob = getJobById(id);
+        enforceRecruiterOwnership(existingJob);
         jobDescriptionRepository.delete(existingJob);
     }
 
@@ -154,5 +184,42 @@ public class JobDescriptionService {
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private Recruiter resolveOwningRecruiterForCreate() {
+        String recruiterEmail = getAuthenticatedRecruiterEmailIfNotAdmin();
+        if (recruiterEmail == null || recruiterRepository == null) {
+            return null;
+        }
+        return recruiterRepository.findByUserEmailIgnoreCase(recruiterEmail)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Recruiter profile must be created before posting a job"
+                ));
+    }
+
+    private void enforceRecruiterOwnership(JobDescription job) {
+        String recruiterEmail = getAuthenticatedRecruiterEmailIfNotAdmin();
+        if (recruiterEmail == null) {
+            return;
+        }
+        Recruiter owner = job.getRecruiter();
+        if (owner == null || owner.getUser() == null || !owner.getUser().getEmail().equalsIgnoreCase(recruiterEmail)) {
+            throw new AccessDeniedException("You do not have permission to modify another recruiter's job");
+        }
+    }
+
+    private String getAuthenticatedRecruiterEmailIfNotAdmin() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return null;
+        }
+        boolean isAdmin = authentication.getAuthorities().stream()
+                .anyMatch(auth -> "ROLE_ADMIN".equals(auth.getAuthority()));
+        if (isAdmin) {
+            return null;
+        }
+        boolean isRecruiter = authentication.getAuthorities().stream()
+                .anyMatch(auth -> "ROLE_RECRUITER".equals(auth.getAuthority()));
+        return isRecruiter ? authentication.getName() : null;
     }
 }

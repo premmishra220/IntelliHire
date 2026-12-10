@@ -58,10 +58,12 @@ public class SecurityConfig {
                                 "/api/auth/reset-password"
                         ).permitAll()
                         .requestMatchers("/api/auth/me", "/api/auth/logout").authenticated()
+                        .requestMatchers("/api/recruiters/profile/**").hasRole("RECRUITER")
+                        .requestMatchers("/api/recruiters/**").hasAnyRole("RECRUITER", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/jobs/**").hasAnyRole("ADMIN", "RECRUITER", "CANDIDATE")
                         .requestMatchers(HttpMethod.POST, "/api/jobs/**").hasAnyRole("ADMIN", "RECRUITER")
                         .requestMatchers(HttpMethod.PUT, "/api/jobs/**").hasAnyRole("ADMIN", "RECRUITER")
-                        .requestMatchers(HttpMethod.DELETE, "/api/jobs/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.DELETE, "/api/jobs/**").hasAnyRole("ADMIN", "RECRUITER")
                         .requestMatchers("/api/resumes/**").hasAnyRole("ADMIN", "RECRUITER", "CANDIDATE")
                         .requestMatchers(HttpMethod.GET, "/api/candidates/search/**").hasAnyRole("ADMIN", "RECRUITER")
                         .requestMatchers(HttpMethod.GET, "/api/candidates").hasAnyRole("ADMIN", "RECRUITER")

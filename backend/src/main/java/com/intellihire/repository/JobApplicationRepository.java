@@ -1,8 +1,11 @@
 package com.intellihire.repository;
 
+import com.intellihire.entity.ApplicationStatus;
 import com.intellihire.entity.JobApplication;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 
@@ -21,11 +24,11 @@ public interface JobApplicationRepository extends JpaRepository<JobApplication, 
     boolean existsByCandidateIdAndJobDescriptionId(Long candidateId, Long jobDescriptionId);
 
     @Override
-    @EntityGraph(attributePaths = {"candidate", "jobDescription", "resume"})
+    @EntityGraph(attributePaths = {"candidate", "jobDescription", "jobDescription.recruiter", "jobDescription.recruiter.user", "resume"})
     List<JobApplication> findAll();
 
     @Override
-    @EntityGraph(attributePaths = {"candidate", "jobDescription", "resume"})
+    @EntityGraph(attributePaths = {"candidate", "jobDescription", "jobDescription.recruiter", "jobDescription.recruiter.user", "resume"})
     Optional<JobApplication> findById(Long id);
 
     /**
@@ -34,7 +37,7 @@ public interface JobApplicationRepository extends JpaRepository<JobApplication, 
      * @param candidateId ID of the candidate
      * @return list of matching {@link JobApplication} entities
      */
-    @EntityGraph(attributePaths = {"candidate", "jobDescription", "resume"})
+    @EntityGraph(attributePaths = {"candidate", "jobDescription", "jobDescription.recruiter", "jobDescription.recruiter.user", "resume"})
     List<JobApplication> findByCandidateId(Long candidateId);
 
     /**
@@ -43,6 +46,28 @@ public interface JobApplicationRepository extends JpaRepository<JobApplication, 
      * @param jobDescriptionId ID of the job description
      * @return list of matching {@link JobApplication} entities
      */
-    @EntityGraph(attributePaths = {"candidate", "jobDescription", "resume"})
+    @EntityGraph(attributePaths = {"candidate", "jobDescription", "jobDescription.recruiter", "jobDescription.recruiter.user", "resume"})
     List<JobApplication> findByJobDescriptionId(Long jobDescriptionId);
+
+    /**
+     * Retrieves all applications for jobs owned by the recruiter identified by email.
+     */
+    @EntityGraph(attributePaths = {"candidate", "jobDescription", "jobDescription.recruiter", "jobDescription.recruiter.user", "resume"})
+    List<JobApplication> findByJobDescriptionRecruiterUserEmailIgnoreCase(String email);
+
+    /**
+     * Retrieves paginated applications for jobs owned by a recruiter.
+     */
+    @EntityGraph(attributePaths = {"candidate", "jobDescription", "jobDescription.recruiter", "jobDescription.recruiter.user", "resume"})
+    Page<JobApplication> findByJobDescriptionRecruiterId(Long recruiterId, Pageable pageable);
+
+    /**
+     * Retrieves paginated applications filtered by status for jobs owned by a recruiter.
+     */
+    @EntityGraph(attributePaths = {"candidate", "jobDescription", "jobDescription.recruiter", "jobDescription.recruiter.user", "resume"})
+    Page<JobApplication> findByJobDescriptionRecruiterIdAndStatus(
+            Long recruiterId,
+            ApplicationStatus status,
+            Pageable pageable
+    );
 }
