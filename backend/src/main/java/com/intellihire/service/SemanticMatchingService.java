@@ -6,8 +6,13 @@ import com.intellihire.entity.Resume;
 import com.intellihire.repository.JobDescriptionRepository;
 import com.intellihire.repository.ResumeRepository;
 import jakarta.persistence.EntityNotFoundException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
@@ -25,6 +30,27 @@ public class SemanticMatchingService {
     private static final Logger log = LoggerFactory.getLogger(SemanticMatchingService.class);
     private static final int OLLAMA_CONTEXT_WINDOW = 4096;
     private static final double DETERMINISTIC_TEMPERATURE = 0.1;
+    private static final String SKILL_BOUNDARY_CHAR_CLASS = "[a-z0-9_+#]";
+
+    private static final List<String> NEGATION_MARKERS = List.of(
+            "missing",
+            "lack",
+            "lacks",
+            "lacking",
+            "not demonstrated",
+            "not mentioned",
+            "not stated",
+            "not present",
+            "not found",
+            "no experience",
+            "no mention",
+            "absent",
+            "without",
+            "gap",
+            "gaps",
+            "unavailable",
+            "not covered"
+    );
 
     private static final String SYSTEM_PROMPT = """
             You are an expert technical recruiter and semantic resume-to-job matching analyst for IntelliHire.
@@ -32,17 +58,17 @@ public class SemanticMatchingService {
 
             EVIDENCE & ANTI-HALLUCINATION RULES:
             1. Base EVERY finding strictly on facts explicitly stated in the provided extracted resume text.
-            2. NEVER invent, assume, infer unstated credentials for, or fabricate candidate skills, certifications, job titles, internships, projects, or durations.
-            3. NEVER include a required skill in the candidate's background or strengths unless that technology is explicitly written in the resume text.
-            4. NEVER attribute an unrelated certification or project to a missing job requirement; cite only the exact certification or technology name written in the resume.
-            5. Analyse all five dimensions using only verified resume evidence:
+            2. NEVER invent, assume, infer unstated credentials for, or fabricate candidate skills, certifications, companies, job titles, internships, projects, or durations.
+            3. NEVER include a missing required skill in the candidate's background, strengths, or certifications.
+            4. Analyse all five dimensions using only verified resume evidence:
                - Relevant skills (exact and semantically related technologies explicitly demonstrated in the resume)
                - Related technical experience (internships, job roles, responsibilities, and durations stated in the resume)
                - Project relevance (projects stated in the resume and how they relate to the job requirements)
                - Job requirement coverage (which stated job requirements and required skills are supported by resume evidence)
-               - Missing or unsupported requirements (ONLY requirements or skills explicitly requested in the provided job description or required skills that are absent from the resume)
-            6. In skillGaps, list ONLY missing requirements explicitly stated in the provided job description or required skills—do NOT introduce external tools or sub-technologies that were not requested.
-            7. Ensure explanation is 100% consistent with matchingStrengths and skillGaps: state clearly which requested skills are demonstrated in the resume and which requested skills are not demonstrated in the resume.
+               - Missing or unsupported requirements (ONLY required skills explicitly listed in the job posting that are absent from the resume)
+            5. In skillGaps, list ONLY the exact missing required skill names from the provided required skills—do NOT introduce external tools or sub-technologies that were not requested.
+            6. matchingStrengths and skillGaps must NEVER contradict each other.
+            7. Ensure explanation is 100% consistent with semanticMatchScore, matchingStrengths, and skillGaps.
             8. NEVER use placeholder strings like "None", "None found", or "N/A" in any array; return [] if an array has no genuine entries.
 
             STRICT JSON OUTPUT RULES:
@@ -56,8 +82,8 @@ public class SemanticMatchingService {
             - semanticMatchScore: Number from 0.0 to 100.0 representing overall semantic fit based strictly on verified evidence and job requirement coverage.
             - relevantExperience: JSON array of factual strings citing role title, organization, dates (if stated), and concrete relevant technical work or projects from the resume. Return [] if none are relevant.
             - matchingStrengths: JSON array of concrete, evidence-backed strengths linking verified resume skills/projects/experience to job requirements. Return [] if none apply.
-            - skillGaps: JSON array of required skills or job requirements from the job posting that are missing or not demonstrated in the resume. Return [] if all requirements are covered.
-            - explanation: Single clear, factual summary string (3-4 sentences) strictly consistent with skillGaps and verified resume facts—separating demonstrated skills/experience from missing job requirements without contradicting skillGaps.
+            - skillGaps: JSON array of exact required skill names from the job posting that are missing from the resume. Return [] if all required skills are demonstrated.
+            - explanation: Single clear, factual summary string (3-4 sentences) strictly consistent with semanticMatchScore, verified resume facts, and skillGaps.
             """;
 
     private final ChatClient chatClient;
@@ -167,15 +193,41 @@ public class SemanticMatchingService {
             throw new IllegalArgumentException("Job description must not be null or blank for semantic matching");
         }
 
-        String normalizedRequiredSkills = (requiredSkills == null || requiredSkills.isBlank())
+        String normalizedResumeText = normalizeForComparison(extractedResumeText);
+        List<String> parsedRequiredSkills = parseRequiredSkills(requiredSkills);
+        List<String> verifiedPresentSkills = new ArrayList<>();
+        List<String> verifiedMissingSkills = new ArrayList<>();
+        for (String skill : parsedRequiredSkills) {
+            if (containsCompleteSkill(normalizedResumeText, normalizeForComparison(skill))) {
+                verifiedPresentSkills.add(skill);
+            } else {
+                verifiedMissingSkills.add(skill);
+            }
+        }
+
+        String normalizedRequiredSkills = parsedRequiredSkills.isEmpty()
                 ? "Not explicitly listed separately (evaluate against job description)"
-                : requiredSkills.trim();
+                : String.join(", ", parsedRequiredSkills);
+
+        String verifiedGroundTruth = parsedRequiredSkills.isEmpty()
+                ? "No separate requiredSkills list provided; rely strictly on explicit evidence in the resume text."
+                : """
+                  Required skills explicitly found in resume text: %s
+                  Required skills NOT found in resume text (only report these in skillGaps): %s
+                  """.formatted(
+                        verifiedPresentSkills.isEmpty() ? "None" : String.join(", ", verifiedPresentSkills),
+                        verifiedMissingSkills.isEmpty() ? "None" : String.join(", ", verifiedMissingSkills)
+                ).trim();
 
         String userPrompt = """
                 Evaluate the candidate resume against the job description and required skills below.
                 Analyse relevant skills, related technical experience, project relevance, job requirement coverage, and missing/unsupported requirements.
-                Use ONLY facts explicitly present in the resume text—do NOT invent or assume any candidate experience or skills.
+                Use ONLY facts explicitly present in the resume text—do NOT invent or assume any candidate experience, certifications, or skills.
                 Return VALID JSON ONLY matching SemanticMatchDTO (semanticMatchScore between 0 and 100, relevantExperience, matchingStrengths, skillGaps, explanation).
+
+                --- VERIFIED SKILL CHECK (GROUND TRUTH) ---
+                %s
+                --- END VERIFIED SKILL CHECK ---
 
                 --- BEGIN JOB DESCRIPTION ---
                 %s
@@ -188,10 +240,15 @@ public class SemanticMatchingService {
                 --- BEGIN EXTRACTED RESUME TEXT ---
                 %s
                 --- END EXTRACTED RESUME TEXT ---
-                """.formatted(jobDescription.trim(), normalizedRequiredSkills, extractedResumeText.trim());
+                """.formatted(
+                verifiedGroundTruth,
+                jobDescription.trim(),
+                normalizedRequiredSkills,
+                extractedResumeText.trim()
+        );
 
         try {
-            SemanticMatchDTO result = chatClient.prompt()
+            SemanticMatchDTO rawResult = chatClient.prompt()
                     .options(OllamaChatOptions.builder()
                             .numCtx(OLLAMA_CONTEXT_WINDOW)
                             .temperature(DETERMINISTIC_TEMPERATURE))
@@ -202,8 +259,14 @@ public class SemanticMatchingService {
                             .useProviderStructuredOutput()
                             .validateSchema());
 
-            validateAiResponse(result);
-            return result;
+            validateAiResponse(rawResult);
+            return reconcileWithGroundTruth(
+                    rawResult,
+                    normalizedResumeText,
+                    parsedRequiredSkills,
+                    verifiedPresentSkills,
+                    verifiedMissingSkills
+            );
         } catch (IllegalStateException ex) {
             throw ex;
         } catch (RuntimeException ex) {
@@ -217,6 +280,293 @@ public class SemanticMatchingService {
             log.error("Ollama semantic matching failed: {}", ex.getMessage(), ex);
             throw new IllegalStateException("Failed to evaluate semantic match with Ollama AI: " + ex.getMessage(), ex);
         }
+    }
+
+    private SemanticMatchDTO reconcileWithGroundTruth(
+            SemanticMatchDTO rawResult,
+            String normalizedResumeText,
+            List<String> parsedRequiredSkills,
+            List<String> verifiedPresentSkills,
+            List<String> verifiedMissingSkills
+    ) {
+        List<String> reconciledSkillGaps = reconcileSkillGaps(
+                rawResult.skillGaps(),
+                normalizedResumeText,
+                parsedRequiredSkills,
+                verifiedMissingSkills
+        );
+
+        List<String> droppedHallucinatedGaps = findDroppedGaps(rawResult.skillGaps(), reconciledSkillGaps);
+
+        List<String> unverifiedSkills = parsedRequiredSkills.isEmpty()
+                ? reconciledSkillGaps
+                : verifiedMissingSkills;
+
+        List<String> reconciledStrengths = filterEntriesClaimingMissingSkills(
+                rawResult.matchingStrengths(),
+                unverifiedSkills,
+                reconciledSkillGaps
+        );
+        List<String> reconciledExperience = filterEntriesClaimingMissingSkills(
+                rawResult.relevantExperience(),
+                unverifiedSkills,
+                reconciledSkillGaps
+        );
+
+        double reconciledScore = reconcileScore(rawResult.semanticMatchScore(), reconciledSkillGaps);
+        String reconciledExplanation = reconcileExplanation(
+                rawResult.explanation(),
+                reconciledScore,
+                parsedRequiredSkills,
+                verifiedPresentSkills,
+                reconciledExperience,
+                reconciledStrengths,
+                reconciledSkillGaps,
+                unverifiedSkills,
+                droppedHallucinatedGaps
+        );
+
+        return new SemanticMatchDTO(
+                reconciledScore,
+                reconciledExperience,
+                reconciledStrengths,
+                reconciledSkillGaps,
+                reconciledExplanation
+        );
+    }
+
+    private List<String> reconcileSkillGaps(
+            List<String> aiSkillGaps,
+            String normalizedResumeText,
+            List<String> parsedRequiredSkills,
+            List<String> verifiedMissingSkills
+    ) {
+        if (!parsedRequiredSkills.isEmpty()) {
+            return List.copyOf(verifiedMissingSkills);
+        }
+        List<String> filteredGaps = new ArrayList<>();
+        for (String gap : aiSkillGaps) {
+            String normalizedGap = normalizeForComparison(gap);
+            if (!normalizedGap.isEmpty() && !containsCompleteSkill(normalizedResumeText, normalizedGap)) {
+                filteredGaps.add(gap);
+            }
+        }
+        return List.copyOf(filteredGaps);
+    }
+
+    private List<String> findDroppedGaps(List<String> originalGaps, List<String> reconciledGaps) {
+        List<String> normalizedReconciled = reconciledGaps.stream()
+                .map(this::normalizeForComparison)
+                .toList();
+        List<String> dropped = new ArrayList<>();
+        for (String gap : originalGaps) {
+            String normalizedGap = normalizeForComparison(gap);
+            if (!normalizedGap.isEmpty() && !normalizedReconciled.contains(normalizedGap)) {
+                dropped.add(gap);
+            }
+        }
+        return dropped;
+    }
+
+    private List<String> filterEntriesClaimingMissingSkills(
+            List<String> entries,
+            List<String> unverifiedSkills,
+            List<String> reconciledSkillGaps
+    ) {
+        if (entries.isEmpty()) {
+            return entries;
+        }
+        List<String> filtered = new ArrayList<>();
+        for (String entry : entries) {
+            String normalizedEntry = normalizeForComparison(entry);
+            boolean mentionsUnverifiedSkill = unverifiedSkills.stream()
+                    .map(this::normalizeForComparison)
+                    .anyMatch(skill -> containsCompleteSkill(normalizedEntry, skill));
+            boolean contradictsGap = reconciledSkillGaps.stream()
+                    .map(this::normalizeForComparison)
+                    .anyMatch(gap -> containsCompleteSkill(normalizedEntry, gap));
+            if (!mentionsUnverifiedSkill && !contradictsGap) {
+                filtered.add(entry);
+            }
+        }
+        return List.copyOf(filtered);
+    }
+
+    private double reconcileScore(double aiScore, List<String> reconciledSkillGaps) {
+        if (!reconciledSkillGaps.isEmpty() && aiScore >= 100.0) {
+            return 95.0;
+        }
+        return aiScore;
+    }
+
+    private String reconcileExplanation(
+            String aiExplanation,
+            double score,
+            List<String> parsedRequiredSkills,
+            List<String> verifiedPresentSkills,
+            List<String> relevantExperience,
+            List<String> matchingStrengths,
+            List<String> skillGaps,
+            List<String> unverifiedSkills,
+            List<String> droppedHallucinatedGaps
+    ) {
+        if (!hasContradictionOrHallucination(
+                aiExplanation,
+                score,
+                parsedRequiredSkills,
+                skillGaps,
+                unverifiedSkills,
+                droppedHallucinatedGaps
+        )) {
+            return aiExplanation;
+        }
+
+        StringBuilder rebuilt = new StringBuilder();
+        rebuilt.append(String.format(Locale.ROOT, "Semantic match score is %.2f%%.", score));
+
+        if (!verifiedPresentSkills.isEmpty()) {
+            rebuilt.append(" Verified resume evidence demonstrates ")
+                    .append(String.join(", ", verifiedPresentSkills))
+                    .append(".");
+        } else if (!matchingStrengths.isEmpty() || !relevantExperience.isEmpty()) {
+            rebuilt.append(" Verified resume experience and projects show partial alignment with the role.");
+        }
+
+        if (!matchingStrengths.isEmpty()) {
+            rebuilt.append(" Key strengths include ")
+                    .append(matchingStrengths.get(0).replaceAll("\\.+$", ""))
+                    .append(".");
+        }
+
+        if (skillGaps.isEmpty()) {
+            rebuilt.append(" All listed required skills are demonstrated in the resume.");
+        } else {
+            rebuilt.append(" Missing required ")
+                    .append(skillGaps.size() == 1 ? "skill not demonstrated in the resume: " : "skills not demonstrated in the resume: ")
+                    .append(String.join(", ", skillGaps))
+                    .append(".");
+        }
+
+        return rebuilt.toString();
+    }
+
+    private boolean hasContradictionOrHallucination(
+            String explanation,
+            double score,
+            List<String> parsedRequiredSkills,
+            List<String> skillGaps,
+            List<String> unverifiedSkills,
+            List<String> droppedHallucinatedGaps
+    ) {
+        String normalizedExplanation = normalizeForComparison(explanation);
+
+        for (String droppedGap : droppedHallucinatedGaps) {
+            String normalizedGap = normalizeForComparison(droppedGap);
+            if (!normalizedGap.isEmpty()
+                    && containsCompleteSkill(normalizedExplanation, normalizedGap)
+                    && !containsCompleteSkillList(skillGaps, normalizedGap)) {
+                return true;
+            }
+        }
+
+        if (!skillGaps.isEmpty()
+                && (normalizedExplanation.contains("no skill gaps")
+                || normalizedExplanation.contains("all required skills are met")
+                || normalizedExplanation.contains("all requirements are covered"))) {
+            return true;
+        }
+
+        if (skillGaps.isEmpty()
+                && (normalizedExplanation.contains("missing required")
+                || normalizedExplanation.contains("lacks required"))) {
+            return true;
+        }
+
+        if (score < 40.0
+                && (normalizedExplanation.contains("strong fit")
+                || normalizedExplanation.contains("strong match")
+                || normalizedExplanation.contains("excellent fit"))) {
+            return true;
+        }
+
+        if (score >= 75.0
+                && (normalizedExplanation.contains("poor fit")
+                || normalizedExplanation.contains("weak match")
+                || normalizedExplanation.contains("not suitable"))) {
+            return true;
+        }
+
+        String[] sentences = explanation.split("(?<=[.!?])\\s+");
+        for (String missingSkill : unverifiedSkills) {
+            String normalizedMissing = normalizeForComparison(missingSkill);
+            if (normalizedMissing.isEmpty()) {
+                continue;
+            }
+            for (String sentence : sentences) {
+                String normalizedSentence = normalizeForComparison(sentence);
+                if (!containsCompleteSkill(normalizedSentence, normalizedMissing)) {
+                    continue;
+                }
+                boolean hasNegation = NEGATION_MARKERS.stream().anyMatch(normalizedSentence::contains);
+                boolean claimsCertificationOrBackground = normalizedSentence.contains("certification")
+                        || normalizedSentence.contains("certified")
+                        || normalizedSentence.contains("strong background")
+                        || normalizedSentence.contains("expertise in")
+                        || normalizedSentence.contains("proficient in");
+                if (!hasNegation || claimsCertificationOrBackground) {
+                    return true;
+                }
+            }
+        }
+
+        if (!parsedRequiredSkills.isEmpty() && !skillGaps.isEmpty()) {
+            boolean mentionsAnyGap = skillGaps.stream()
+                    .map(this::normalizeForComparison)
+                    .anyMatch(gap -> containsCompleteSkill(normalizedExplanation, gap));
+            if (!mentionsAnyGap) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private boolean containsCompleteSkillList(List<String> skills, String normalizedTarget) {
+        return skills.stream()
+                .map(this::normalizeForComparison)
+                .anyMatch(skill -> skill.equals(normalizedTarget));
+    }
+
+    private List<String> parseRequiredSkills(String requiredSkills) {
+        if (requiredSkills == null || requiredSkills.isBlank()) {
+            return List.of();
+        }
+        Map<String, String> uniqueSkills = new LinkedHashMap<>();
+        String[] tokens = requiredSkills.split("[,;\\r\\n]+");
+        for (String token : tokens) {
+            String readable = token.trim().replaceAll("\\s+", " ");
+            if (!readable.isEmpty()) {
+                uniqueSkills.putIfAbsent(readable.toLowerCase(Locale.ROOT), readable);
+            }
+        }
+        return List.copyOf(uniqueSkills.values());
+    }
+
+    private String normalizeForComparison(String text) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        return text.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+    }
+
+    private boolean containsCompleteSkill(String normalizedText, String normalizedSkill) {
+        if (normalizedText.isEmpty() || normalizedSkill.isEmpty()) {
+            return false;
+        }
+        String regex = "(?<!" + SKILL_BOUNDARY_CHAR_CLASS + ")"
+                + Pattern.quote(normalizedSkill)
+                + "(?!" + SKILL_BOUNDARY_CHAR_CLASS + ")";
+        return Pattern.compile(regex).matcher(normalizedText).find();
     }
 
     private void validateAiResponse(SemanticMatchDTO result) {

@@ -71,7 +71,7 @@ class SemanticMatchingServiceTest {
                 List.of("Backend Developer Intern at TechCorp (May 2025 - Aug 2025) building Spring Boot REST APIs"),
                 List.of("Hands-on Java 21, Spring Boot, and PostgreSQL backend development",
                         "Relevant AI recruitment project experience with IntelliHire"),
-                List.of("Docker containerization is not demonstrated in the resume"),
+                List.of("Docker"),
                 "Candidate demonstrates strong Java, Spring Boot, and PostgreSQL alignment across internship and project work; Docker is not demonstrated."
         );
 
@@ -87,7 +87,7 @@ class SemanticMatchingServiceTest {
         assertThat(actual.semanticMatchScore()).isEqualTo(78.5);
         assertThat(actual.relevantExperience()).hasSize(1);
         assertThat(actual.matchingStrengths()).hasSize(2);
-        assertThat(actual.skillGaps()).containsExactly("Docker containerization is not demonstrated in the resume");
+        assertThat(actual.skillGaps()).containsExactly("Docker");
 
         ArgumentCaptor<Consumer<ChatClient.EntityParamSpec>> specCaptor = ArgumentCaptor.forClass(Consumer.class);
         verify(callResponseSpec).entity(eq(SemanticMatchDTO.class), specCaptor.capture());
@@ -346,5 +346,103 @@ class SemanticMatchingServiceTest {
                 .hasMessageContaining("88");
 
         verifyNoInteractions(chatClient);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void evaluateSemanticMatch_removesHallucinatedSkillGapsAndHallucinatedStrengths() {
+        String resumeText = "Full Stack Developer Intern at Indux Technology. Built REST APIs with Java, Spring Boot, and MySQL.";
+        String jobDescription = "Looking for a Java developer with Spring Boot, MySQL and AWS knowledge.";
+        String requiredSkills = "Java, Spring Boot, MySQL, AWS";
+
+        SemanticMatchDTO hallucinatedResponse = new SemanticMatchDTO(
+                80.0,
+                List.of("Full Stack Developer Intern at Indux Technology", "Migrated workloads to AWS Lambda"),
+                List.of(
+                        "Strong Spring Boot and MySQL REST API experience",
+                        "Experienced with Java, Spring Boot, MySQL, and AWS"
+                ),
+                List.of("AWS", "CloudFormation", "Elastic Beanstalk", "Kubernetes"),
+                "Semantic match score is 80.00%. Verified resume evidence demonstrates Java, Spring Boot, and MySQL, while AWS is not demonstrated in the resume."
+        );
+
+        when(callResponseSpec.entity(eq(SemanticMatchDTO.class), any(Consumer.class)))
+                .thenReturn(hallucinatedResponse);
+
+        SemanticMatchDTO result = semanticMatchingService.evaluateSemanticMatch(
+                resumeText,
+                jobDescription,
+                requiredSkills
+        );
+
+        assertThat(result.skillGaps()).containsExactly("AWS");
+        assertThat(result.matchingStrengths())
+                .containsExactly("Strong Spring Boot and MySQL REST API experience");
+        assertThat(result.relevantExperience())
+                .containsExactly("Full Stack Developer Intern at Indux Technology");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void evaluateSemanticMatch_reconcilesContradictoryExplanationsAndCappedPerfectScore() {
+        String resumeText = "Backend developer with Java, Spring Boot, and MySQL project experience.";
+        String jobDescription = "Java Backend Developer requiring Java, Spring Boot, MySQL, and AWS.";
+        String requiredSkills = "Java, Spring Boot, MySQL, AWS";
+
+        SemanticMatchDTO contradictoryResponse = new SemanticMatchDTO(
+                100.0,
+                List.of("Built Java and Spring Boot backend APIs"),
+                List.of("Hands-on Java, Spring Boot, and MySQL backend development"),
+                List.of("AWS", "CloudFormation"),
+                "The candidate has a strong background in Java, Spring Boot, MySQL, and AWS. "
+                        + "However, AWS experience is limited to a certification and CloudFormation is missing."
+        );
+
+        when(callResponseSpec.entity(eq(SemanticMatchDTO.class), any(Consumer.class)))
+                .thenReturn(contradictoryResponse);
+
+        SemanticMatchDTO result = semanticMatchingService.evaluateSemanticMatch(
+                resumeText,
+                jobDescription,
+                requiredSkills
+        );
+
+        assertThat(result.semanticMatchScore()).isEqualTo(95.0);
+        assertThat(result.skillGaps()).containsExactly("AWS");
+        assertThat(result.explanation())
+                .contains("95.00%")
+                .contains("Java, Spring Boot, MySQL")
+                .contains("AWS")
+                .contains("not demonstrated in the resume")
+                .doesNotContain("CloudFormation")
+                .doesNotContain("certification");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void evaluateSemanticMatch_enforcesMissingSkillsWithBoundaryAccuracy() {
+        String resumeText = "Frontend engineer using JavaScript, TypeScript, and MySQL.";
+        String jobDescription = "Backend role requiring Java, Spring Boot, and MySQL.";
+        String requiredSkills = "Java, Spring Boot, MySQL";
+
+        SemanticMatchDTO inaccurateGapsResponse = new SemanticMatchDTO(
+                45.0,
+                List.of("Worked with MySQL schemas"),
+                List.of("MySQL database design"),
+                List.of("MySQL"),
+                "Candidate knows MySQL but lacks Java and Spring Boot."
+        );
+
+        when(callResponseSpec.entity(eq(SemanticMatchDTO.class), any(Consumer.class)))
+                .thenReturn(inaccurateGapsResponse);
+
+        SemanticMatchDTO result = semanticMatchingService.evaluateSemanticMatch(
+                resumeText,
+                jobDescription,
+                requiredSkills
+        );
+
+        assertThat(result.skillGaps()).containsExactly("Java", "Spring Boot");
+        assertThat(result.explanation()).contains("Java").contains("Spring Boot");
     }
 }
