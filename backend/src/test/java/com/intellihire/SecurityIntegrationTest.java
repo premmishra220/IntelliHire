@@ -22,6 +22,7 @@ import com.intellihire.repository.RecruiterRepository;
 import com.intellihire.repository.ResumeRepository;
 import com.intellihire.repository.RevokedTokenRepository;
 import com.intellihire.repository.UserRepository;
+import com.intellihire.service.EmailService;
 import com.intellihire.service.JwtService;
 import com.intellihire.service.PasswordResetNotifier;
 import java.security.SecureRandom;
@@ -134,6 +135,9 @@ class SecurityIntegrationTest {
 
     @Autowired
     private RecordingPasswordResetNotifier resetNotifier;
+
+    @Autowired
+    private EmailService emailService;
 
     private MockMvc mockMvc;
 
@@ -986,6 +990,17 @@ class SecurityIntegrationTest {
         // Business endpoints remain protected when accessed unauthenticated
         mockMvc.perform(get("/api/jobs")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/admin/dashboard")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void emailService_safelySkipsWithoutRollingBackWhenSmtpUnconfigured() {
+        assertThat(emailService.isSmtpConfigured()).isFalse();
+        assertThat(emailService.sendRegistrationConfirmation(
+                CANDIDATE_EMAIL, "Candidate", Role.CANDIDATE
+        )).isFalse();
+        assertThat(emailService.sendPasswordResetEmail(
+                CANDIDATE_EMAIL, "sample-token", LocalDateTime.now().plusMinutes(15)
+        )).isFalse();
     }
 
     private String extractToken(MvcResult result) throws Exception {

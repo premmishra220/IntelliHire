@@ -9,6 +9,7 @@ import com.intellihire.entity.JobApplication;
 import com.intellihire.entity.JobDescription;
 import com.intellihire.entity.Recruiter;
 import com.intellihire.entity.Resume;
+import com.intellihire.entity.User;
 import com.intellihire.repository.CandidateRepository;
 import com.intellihire.repository.JobApplicationRepository;
 import com.intellihire.repository.JobDescriptionRepository;
@@ -18,6 +19,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -38,6 +40,7 @@ public class JobApplicationService {
     private final CandidateRepository candidateRepository;
     private final JobDescriptionRepository jobDescriptionRepository;
     private final ResumeRepository resumeRepository;
+    private final EmailService emailService;
 
     private static Map<ApplicationStatus, Set<ApplicationStatus>> buildAllowedStatusTransitions() {
         Map<ApplicationStatus, Set<ApplicationStatus>> transitions = new EnumMap<>(ApplicationStatus.class);
@@ -74,10 +77,31 @@ public class JobApplicationService {
             JobDescriptionRepository jobDescriptionRepository,
             ResumeRepository resumeRepository
     ) {
+        this(
+                jobApplicationRepository,
+                candidateRepository,
+                jobDescriptionRepository,
+                resumeRepository,
+                null
+        );
+    }
+
+    /**
+     * Constructs a {@code JobApplicationService} with all required repositories and email notification service.
+     */
+    @Autowired
+    public JobApplicationService(
+            JobApplicationRepository jobApplicationRepository,
+            CandidateRepository candidateRepository,
+            JobDescriptionRepository jobDescriptionRepository,
+            ResumeRepository resumeRepository,
+            EmailService emailService
+    ) {
         this.jobApplicationRepository = jobApplicationRepository;
         this.candidateRepository = candidateRepository;
         this.jobDescriptionRepository = jobDescriptionRepository;
         this.resumeRepository = resumeRepository;
+        this.emailService = emailService;
     }
 
     /**
@@ -126,6 +150,7 @@ public class JobApplicationService {
                 ApplicationStatus.APPLIED
         );
         JobApplication saved = jobApplicationRepository.save(application);
+        notifyApplicationCreated(saved, candidate, jobDescription, resume);
         return toResponseDTO(saved);
     }
 
@@ -226,7 +251,91 @@ public class JobApplicationService {
 
         application.setStatus(nextStatus);
         JobApplication saved = jobApplicationRepository.save(application);
+        if (emailService != null && currentStatus != nextStatus) {
+            Candidate candidate = saved.getCandidate();
+            JobDescription job = saved.getJobDescription();
+            String candidateEmail = resolveCandidateEmail(candidate);
+            if (candidate != null && job != null && candidateEmail != null) {
+                emailService.sendApplicationStatusUpdate(
+                        candidateEmail,
+                        candidate.getFullName(),
+                        saved.getId(),
+                        job.getJobTitle(),
+                        resolveCompanyName(job),
+                        currentStatus,
+                        nextStatus
+                );
+            }
+        }
         return toResponseDTO(saved);
+    }
+
+    private void notifyApplicationCreated(
+            JobApplication saved,
+            Candidate candidate,
+            JobDescription jobDescription,
+            Resume resume
+    ) {
+        if (emailService == null) {
+            return;
+        }
+        String companyName = resolveCompanyName(jobDescription);
+        String candidateEmail = resolveCandidateEmail(candidate);
+        String resumeName = resume != null ? resume.getOriginalFileName() : null;
+
+        if (candidateEmail != null) {
+            emailService.sendJobApplicationConfirmation(
+                    candidateEmail,
+                    candidate != null ? candidate.getFullName() : null,
+                    saved.getId(),
+                    jobDescription.getJobTitle(),
+                    companyName,
+                    resumeName,
+                    saved.getStatus()
+            );
+        }
+
+        Recruiter recruiter = jobDescription.getRecruiter();
+        User recruiterUser = recruiter != null ? recruiter.getUser() : null;
+        if (recruiterUser != null && recruiterUser.getEmail() != null && !recruiterUser.getEmail().isBlank()) {
+            emailService.sendNewApplicationRecruiterNotification(
+                    recruiterUser.getEmail(),
+                    recruiterUser.getFullName(),
+                    saved.getId(),
+                    jobDescription.getJobTitle(),
+                    companyName,
+                    candidate != null ? candidate.getFullName() : null,
+                    candidateEmail,
+                    resumeName
+            );
+        }
+    }
+
+    private String resolveCandidateEmail(Candidate candidate) {
+        if (candidate == null) {
+            return null;
+        }
+        if (candidate.getEmail() != null && !candidate.getEmail().isBlank()) {
+            return candidate.getEmail();
+        }
+        if (candidate.getUser() != null && candidate.getUser().getEmail() != null && !candidate.getUser().getEmail().isBlank()) {
+            return candidate.getUser().getEmail();
+        }
+        return null;
+    }
+
+    private String resolveCompanyName(JobDescription job) {
+        if (job == null) {
+            return "IntelliHire";
+        }
+        if (job.getCompanyName() != null && !job.getCompanyName().isBlank()) {
+            return job.getCompanyName();
+        }
+        if (job.getRecruiter() != null && job.getRecruiter().getCompanyName() != null
+                && !job.getRecruiter().getCompanyName().isBlank()) {
+            return job.getRecruiter().getCompanyName();
+        }
+        return "IntelliHire";
     }
 
     /**

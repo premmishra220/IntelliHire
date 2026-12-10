@@ -21,6 +21,7 @@ import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -46,6 +47,7 @@ public class AuthService {
     private final JwtService jwtService;
     private final AuthenticationManager authenticationManager;
     private final PasswordResetNotifier passwordResetNotifier;
+    private final EmailService emailService;
     private final long resetExpirationMinutes;
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -57,6 +59,31 @@ public class AuthService {
             JwtService jwtService,
             AuthenticationManager authenticationManager,
             PasswordResetNotifier passwordResetNotifier,
+            long resetExpirationMinutes
+    ) {
+        this(
+                userRepository,
+                passwordResetTokenRepository,
+                revokedTokenRepository,
+                passwordEncoder,
+                jwtService,
+                authenticationManager,
+                passwordResetNotifier,
+                null,
+                resetExpirationMinutes
+        );
+    }
+
+    @Autowired
+    public AuthService(
+            UserRepository userRepository,
+            PasswordResetTokenRepository passwordResetTokenRepository,
+            RevokedTokenRepository revokedTokenRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            AuthenticationManager authenticationManager,
+            PasswordResetNotifier passwordResetNotifier,
+            EmailService emailService,
             @Value("${intellihire.security.password-reset.expiration-minutes:15}") long resetExpirationMinutes
     ) {
         this.userRepository = userRepository;
@@ -66,6 +93,7 @@ public class AuthService {
         this.jwtService = jwtService;
         this.authenticationManager = authenticationManager;
         this.passwordResetNotifier = passwordResetNotifier;
+        this.emailService = emailService;
         this.resetExpirationMinutes = resetExpirationMinutes;
     }
 
@@ -93,6 +121,9 @@ public class AuthService {
         User user = new User(fullName, email, passwordEncoder.encode(rawPassword), role);
         User saved = userRepository.save(user);
         String token = jwtService.generateToken(saved);
+        if (emailService != null) {
+            emailService.sendRegistrationConfirmation(saved.getEmail(), saved.getFullName(), saved.getRole());
+        }
 
         return new AuthResponseDTO(token, "Bearer", jwtService.getJwtExpirationMs(), toUserResponse(saved));
     }

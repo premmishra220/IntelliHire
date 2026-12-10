@@ -214,4 +214,36 @@ class AuthServiceTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("expired");
     }
+
+    @Test
+    void register_triggersConfirmationEmailAndSucceedsEvenWhenEmailSkipped() {
+        EmailService emailService = mock(EmailService.class);
+        AuthService authWithEmail = new AuthService(
+                userRepository,
+                passwordResetTokenRepository,
+                revokedTokenRepository,
+                passwordEncoder,
+                jwtService,
+                authenticationManager,
+                passwordResetNotifier,
+                emailService,
+                15L
+        );
+
+        when(userRepository.existsByEmailIgnoreCase("prem@example.com")).thenReturn(false);
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User u = inv.getArgument(0);
+            u.setId(9L);
+            return u;
+        });
+        when(emailService.sendRegistrationConfirmation("prem@example.com", "Prem Mishra", Role.CANDIDATE))
+                .thenReturn(false);
+
+        AuthResponseDTO response = authWithEmail.register(
+                new RegisterRequestDTO("Prem Mishra", "prem@example.com", "StrongPass123!", Role.CANDIDATE)
+        );
+
+        assertThat(response.getUser().getEmail()).isEqualTo("prem@example.com");
+        verify(emailService).sendRegistrationConfirmation("prem@example.com", "Prem Mishra", Role.CANDIDATE);
+    }
 }

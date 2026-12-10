@@ -280,6 +280,57 @@ class JobApplicationServiceTest {
                 .isInstanceOf(AccessDeniedException.class);
     }
 
+    @Test
+    void emailNotifications_sendOnCreateAndStatusChangeWithoutDuplicates() {
+        EmailService emailService = mock(EmailService.class);
+        JobApplicationService serviceWithEmail = new JobApplicationService(
+                jobApplicationRepository,
+                candidateRepository,
+                jobDescriptionRepository,
+                resumeRepository,
+                emailService
+        );
+
+        User ownerUser = new User("Alice Recruiter", "alice@acme.com", "hash", Role.RECRUITER);
+        Recruiter owner = new Recruiter(ownerUser, "Acme Hiring", null, null, null, null, null, null);
+        owner.setId(5L);
+
+        Candidate candidate = sampleCandidate(1L, "Prem Mishra", "prem@example.com");
+        JobDescription job = sampleJob(2L, "Java Backend Developer", "Acme Hiring");
+        job.setRecruiter(owner);
+        Resume resume = sampleResume(6L, "Prem_Resume.pdf", candidate);
+        JobApplication savedApp = sampleApplication(10L, candidate, job, resume, ApplicationStatus.APPLIED);
+
+        when(candidateRepository.findById(1L)).thenReturn(Optional.of(candidate));
+        when(jobDescriptionRepository.findById(2L)).thenReturn(Optional.of(job));
+        when(resumeRepository.findById(6L)).thenReturn(Optional.of(resume));
+        when(jobApplicationRepository.existsByCandidateIdAndJobDescriptionId(1L, 2L)).thenReturn(false);
+        when(jobApplicationRepository.save(any(JobApplication.class))).thenReturn(savedApp);
+        when(jobApplicationRepository.findById(10L)).thenReturn(Optional.of(savedApp));
+
+        serviceWithEmail.createApplication(new JobApplicationRequestDTO(1L, 2L, 6L));
+
+        verify(emailService).sendJobApplicationConfirmation(
+                "prem@example.com", "Prem Mishra", 10L, "Java Backend Developer", "Acme Hiring",
+                "Prem_Resume.pdf", ApplicationStatus.APPLIED
+        );
+        verify(emailService).sendNewApplicationRecruiterNotification(
+                "alice@acme.com", "Alice Recruiter", 10L, "Java Backend Developer", "Acme Hiring",
+                "Prem Mishra", "prem@example.com", "Prem_Resume.pdf"
+        );
+
+        // Unchanged status must NOT emit a duplicate status-update email
+        serviceWithEmail.updateApplicationStatus(10L, new ApplicationStatusUpdateDTO(ApplicationStatus.APPLIED));
+        verify(emailService, never()).sendApplicationStatusUpdate(any(), any(), any(), any(), any(), any(), any());
+
+        // Real transition sends exactly one update email
+        serviceWithEmail.updateApplicationStatus(10L, new ApplicationStatusUpdateDTO(ApplicationStatus.SHORTLISTED));
+        verify(emailService).sendApplicationStatusUpdate(
+                "prem@example.com", "Prem Mishra", 10L, "Java Backend Developer", "Acme Hiring",
+                ApplicationStatus.APPLIED, ApplicationStatus.SHORTLISTED
+        );
+    }
+
     private Candidate sampleCandidate(Long id, String name, String email) {
         Candidate candidate = new Candidate(name, email, null, "Pune", "1 year", "Backend Dev", "B.Tech");
         candidate.setId(id);
