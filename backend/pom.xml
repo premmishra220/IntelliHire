@@ -24,6 +24,7 @@
         <java.version>21</java.version>
         <spring-ai.version>2.1.0</spring-ai.version>
         <jjwt.version>0.12.6</jjwt.version>
+        <springdoc.version>3.2.1</springdoc.version>
     </properties>
 
     <dependencyManagement>
@@ -124,6 +125,13 @@
             <artifactId>jjwt-jackson</artifactId>
             <version>${jjwt.version}</version>
             <scope>runtime</scope>
+        </dependency>
+
+        <!-- OpenAPI / Swagger UI (Spring Boot 4 compatible) -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>${springdoc.version}</version>
         </dependency>
 
         <!-- Testing -->

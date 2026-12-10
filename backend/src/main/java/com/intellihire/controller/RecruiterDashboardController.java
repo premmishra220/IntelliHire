@@ -1,5 +1,6 @@
 package com.intellihire.controller;
 
+import com.intellihire.config.OpenApiConfig;
 import com.intellihire.dto.ApplicationStatusUpdateDTO;
 import com.intellihire.dto.CandidateResponseDTO;
 import com.intellihire.dto.JobApplicationResponseDTO;
@@ -11,6 +12,12 @@ import com.intellihire.dto.RecruiterDashboardStatsDTO;
 import com.intellihire.entity.ApplicationStatus;
 import com.intellihire.entity.JobDescription;
 import com.intellihire.service.RecruiterDashboardService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Set;
@@ -37,6 +44,8 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/recruiters")
+@Tag(name = "Recruiter Dashboard", description = "Recruiter job lifecycle management, applicant review, and recruitment statistics.")
+@SecurityRequirement(name = OpenApiConfig.BEARER_AUTH_SCHEME)
 public class RecruiterDashboardController {
 
     private static final int MAX_PAGE_SIZE = 100;
@@ -56,6 +65,7 @@ public class RecruiterDashboardController {
     /**
      * Returns the aggregated dashboard view for the authenticated recruiter.
      */
+    @Operation(summary = "Get recruiter dashboard overview", description = "Returns recruiter profile, aggregated job/application stats, recent jobs, and recent applications. Requires RECRUITER role.")
     @GetMapping("/dashboard")
     public ResponseEntity<RecruiterDashboardDTO> getDashboard(Authentication authentication) {
         return ResponseEntity.ok(recruiterDashboardService.getDashboard(authentication.getName()));
@@ -64,6 +74,7 @@ public class RecruiterDashboardController {
     /**
      * Returns paginated, searchable, and filterable jobs owned by the authenticated recruiter.
      */
+    @Operation(summary = "Search and filter own job postings", description = "Lists paginated jobs owned strictly by the authenticated recruiter filtered by keyword, active state, and location. Requires RECRUITER role.")
     @GetMapping("/dashboard/jobs")
     public ResponseEntity<PagedResponseDTO<JobDescriptionResponseDTO>> getDashboardJobs(
             @RequestParam(value = "keyword", required = false) String keyword,
@@ -84,6 +95,7 @@ public class RecruiterDashboardController {
     /**
      * Returns paginated applications for jobs owned by the authenticated recruiter.
      */
+    @Operation(summary = "List applications for recruiter's jobs", description = "Lists paginated applications filtered by optional status and owned jobId. Requires RECRUITER role.")
     @GetMapping("/dashboard/applications")
     public ResponseEntity<PagedResponseDTO<JobApplicationResponseDTO>> getDashboardApplications(
             @RequestParam(value = "status", required = false) ApplicationStatus status,
@@ -103,6 +115,7 @@ public class RecruiterDashboardController {
     /**
      * Returns aggregated job and application statistics for the authenticated recruiter.
      */
+    @Operation(summary = "Get recruiter recruitment statistics", description = "Returns total/active jobs and candidate counts across shortlist/interview/selected/rejected stages. Requires RECRUITER role.")
     @GetMapping("/dashboard/statistics")
     public ResponseEntity<RecruiterDashboardStatsDTO> getDashboardStatistics(Authentication authentication) {
         return ResponseEntity.ok(recruiterDashboardService.getDashboardStatistics(authentication.getName()));
@@ -111,9 +124,10 @@ public class RecruiterDashboardController {
     /**
      * Returns recent applications submitted for the authenticated recruiter's jobs.
      */
+    @Operation(summary = "Get recent applications", description = "Returns the most recent applications for this recruiter's jobs. Requires RECRUITER role.")
     @GetMapping("/dashboard/recent-applications")
     public ResponseEntity<List<JobApplicationResponseDTO>> getRecentApplications(
-            @RequestParam(value = "limit", defaultValue = "5") int limit,
+            @Parameter(description = "Maximum records (1-50)", example = "5") @RequestParam(value = "limit", defaultValue = "5") int limit,
             Authentication authentication
     ) {
         return ResponseEntity.ok(recruiterDashboardService.getRecentApplications(authentication.getName(), limit));
@@ -122,6 +136,12 @@ public class RecruiterDashboardController {
     /**
      * Creates a new job posting linked strictly to the authenticated recruiter.
      */
+    @Operation(summary = "Create recruiter job posting", description = "Creates a job posting owned by the authenticated recruiter (body recruiter IDs are ignored). Requires RECRUITER role.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "201", description = "Job created"),
+            @ApiResponse(responseCode = "400", description = "Invalid job payload"),
+            @ApiResponse(responseCode = "403", description = "Requires RECRUITER role")
+    })
     @PostMapping("/jobs")
     public ResponseEntity<JobDescriptionResponseDTO> createMyJob(
             @RequestBody JobDescription jobRequest,
@@ -134,6 +154,7 @@ public class RecruiterDashboardController {
     /**
      * Retrieves a single job posting owned by the authenticated recruiter.
      */
+    @Operation(summary = "Get own job posting by ID", description = "Retrieves a job owned by the authenticated recruiter (403 if owned by another recruiter). Requires RECRUITER role.")
     @GetMapping("/jobs/{jobId}")
     public ResponseEntity<JobDescriptionResponseDTO> getMyJobById(
             @PathVariable("jobId") Long jobId,
@@ -145,6 +166,7 @@ public class RecruiterDashboardController {
     /**
      * Updates a job posting owned by the authenticated recruiter.
      */
+    @Operation(summary = "Update own job posting", description = "Updates a job owned by the authenticated recruiter. Requires RECRUITER role.")
     @PutMapping("/jobs/{jobId}")
     public ResponseEntity<JobDescriptionResponseDTO> updateMyJob(
             @PathVariable("jobId") Long jobId,
@@ -157,6 +179,7 @@ public class RecruiterDashboardController {
     /**
      * Deletes a job posting owned by the authenticated recruiter.
      */
+    @Operation(summary = "Delete own job posting", description = "Deletes a job owned by the authenticated recruiter. Requires RECRUITER role.")
     @DeleteMapping("/jobs/{jobId}")
     public ResponseEntity<Void> deleteMyJob(
             @PathVariable("jobId") Long jobId,
@@ -169,6 +192,7 @@ public class RecruiterDashboardController {
     /**
      * Activates or deactivates a job posting owned by the authenticated recruiter.
      */
+    @Operation(summary = "Activate or deactivate own job", description = "Sets the active flag on an owned job posting. Requires RECRUITER role.")
     @RequestMapping(value = "/jobs/{jobId}/status", method = {RequestMethod.PUT, RequestMethod.PATCH})
     public ResponseEntity<JobDescriptionResponseDTO> updateMyJobStatus(
             @PathVariable("jobId") Long jobId,
@@ -181,6 +205,7 @@ public class RecruiterDashboardController {
     /**
      * Views the candidate profile and linked resumes for an application to one of the recruiter's jobs.
      */
+    @Operation(summary = "View applicant candidate profile & resumes", description = "Returns applicant candidate details and linked resumes for an owned job's application. Requires RECRUITER role.")
     @GetMapping("/applications/{applicationId}/candidate")
     public ResponseEntity<CandidateResponseDTO> getApplicantCandidateDetails(
             @PathVariable("applicationId") Long applicationId,
@@ -194,6 +219,7 @@ public class RecruiterDashboardController {
     /**
      * Updates the status of an application belonging to one of the authenticated recruiter's jobs.
      */
+    @Operation(summary = "Update applicant status", description = "Transitions application status for an owned job while enforcing workflow rules. Requires RECRUITER role.")
     @RequestMapping(value = "/applications/{applicationId}/status", method = {RequestMethod.PUT, RequestMethod.PATCH})
     public ResponseEntity<JobApplicationResponseDTO> updateApplicationStatus(
             @PathVariable("applicationId") Long applicationId,

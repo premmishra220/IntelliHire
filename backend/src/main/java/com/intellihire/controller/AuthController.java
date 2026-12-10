@@ -1,5 +1,6 @@
 package com.intellihire.controller;
 
+import com.intellihire.config.OpenApiConfig;
 import com.intellihire.dto.AuthResponseDTO;
 import com.intellihire.dto.ForgotPasswordRequestDTO;
 import com.intellihire.dto.LoginRequestDTO;
@@ -7,7 +8,17 @@ import com.intellihire.dto.MessageResponseDTO;
 import com.intellihire.dto.RegisterRequestDTO;
 import com.intellihire.dto.ResetPasswordRequestDTO;
 import com.intellihire.dto.UserResponseDTO;
+import com.intellihire.exception.GlobalExceptionHandler;
 import com.intellihire.service.AuthService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -25,6 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/auth")
+@Tag(name = "Authentication", description = "User registration, JWT login/logout, profile lookup, and password reset.")
 public class AuthController {
 
     private final AuthService authService;
@@ -36,22 +48,77 @@ public class AuthController {
     /**
      * Registers a new user account and issues a JWT access token.
      */
+    @Operation(
+            summary = "Register a new user account",
+            description = "Creates a new user account (CANDIDATE or RECRUITER), hashes the password with BCrypt, and returns a JWT access token. Public endpoint."
+    )
+    @SecurityRequirements
+    @ApiResponses({
+            @ApiResponse(responseCode = "201", description = "User registered successfully",
+                    content = @Content(schema = @Schema(implementation = AuthResponseDTO.class))),
+            @ApiResponse(responseCode = "400", description = "Validation error or invalid role",
+                    content = @Content(schema = @Schema(implementation = GlobalExceptionHandler.ErrorResponse.class))),
+            @ApiResponse(responseCode = "409", description = "Email already registered",
+                    content = @Content(schema = @Schema(implementation = GlobalExceptionHandler.ErrorResponse.class)))
+    })
     @PostMapping("/register")
-    public ResponseEntity<AuthResponseDTO> register(@Valid @RequestBody RegisterRequestDTO request) {
+    public ResponseEntity<AuthResponseDTO> register(
+            @io.swagger.v3.oas.annotations.parameters.RequestBody(
+                    description = "Registration payload (fullName, valid email, password min 8 chars, optional role)",
+                    required = true,
+                    content = @Content(examples = @ExampleObject(
+                            name = "CandidateRegistration",
+                            value = "{\"fullName\":\"Prem Mishra\",\"email\":\"prem@example.com\",\"password\":\"StrongPass123!\",\"role\":\"CANDIDATE\"}"
+                    ))
+            )
+            @Valid @RequestBody RegisterRequestDTO request
+    ) {
         return ResponseEntity.status(HttpStatus.CREATED).body(authService.register(request));
     }
 
     /**
      * Authenticates a user and issues a JWT access token.
      */
+    @Operation(
+            summary = "Authenticate user and obtain JWT",
+            description = "Validates email/password credentials and issues a Bearer JWT access token. Public endpoint."
+    )
+    @SecurityRequirements
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Login successful",
+                    content = @Content(schema = @Schema(implementation = AuthResponseDTO.class))),
+            @ApiResponse(responseCode = "400", description = "Validation error",
+                    content = @Content(schema = @Schema(implementation = GlobalExceptionHandler.ErrorResponse.class))),
+            @ApiResponse(responseCode = "401", description = "Invalid credentials or disabled account",
+                    content = @Content(schema = @Schema(implementation = GlobalExceptionHandler.ErrorResponse.class)))
+    })
     @PostMapping("/login")
-    public ResponseEntity<AuthResponseDTO> login(@Valid @RequestBody LoginRequestDTO request) {
+    public ResponseEntity<AuthResponseDTO> login(
+            @io.swagger.v3.oas.annotations.parameters.RequestBody(
+                    description = "User login credentials",
+                    required = true,
+                    content = @Content(examples = @ExampleObject(
+                            value = "{\"email\":\"prem@example.com\",\"password\":\"StrongPass123!\"}"
+                    ))
+            )
+            @Valid @RequestBody LoginRequestDTO request
+    ) {
         return ResponseEntity.ok(authService.login(request));
     }
 
     /**
      * Revokes the caller's Bearer JWT token.
      */
+    @Operation(
+            summary = "Logout and revoke active JWT",
+            description = "Revokes the caller's Bearer JWT token so it can no longer be used. Requires authentication."
+    )
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH_SCHEME)
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Token revoked successfully"),
+            @ApiResponse(responseCode = "401", description = "Authentication required or token invalid",
+                    content = @Content(schema = @Schema(implementation = GlobalExceptionHandler.ErrorResponse.class)))
+    })
     @PostMapping("/logout")
     public ResponseEntity<MessageResponseDTO> logout(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorizationHeader
@@ -62,6 +129,17 @@ public class AuthController {
     /**
      * Returns the profile of the currently authenticated user without sensitive credentials.
      */
+    @Operation(
+            summary = "Get current authenticated user",
+            description = "Returns the authenticated user's profile summary without password credentials. Requires authentication."
+    )
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH_SCHEME)
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Current user retrieved",
+                    content = @Content(schema = @Schema(implementation = UserResponseDTO.class))),
+            @ApiResponse(responseCode = "401", description = "Authentication required",
+                    content = @Content(schema = @Schema(implementation = GlobalExceptionHandler.ErrorResponse.class)))
+    })
     @GetMapping("/me")
     public ResponseEntity<UserResponseDTO> getCurrentUser(Authentication authentication) {
         return ResponseEntity.ok(authService.getCurrentUser(authentication.getName()));
@@ -70,6 +148,16 @@ public class AuthController {
     /**
      * Generates an expiring single-use password reset token if the account exists.
      */
+    @Operation(
+            summary = "Request password reset token",
+            description = "Generates an expiring single-use password reset token for existing accounts without leaking account existence. Public endpoint."
+    )
+    @SecurityRequirements
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Reset request processed"),
+            @ApiResponse(responseCode = "400", description = "Invalid email format",
+                    content = @Content(schema = @Schema(implementation = GlobalExceptionHandler.ErrorResponse.class)))
+    })
     @PostMapping("/forgot-password")
     public ResponseEntity<MessageResponseDTO> forgotPassword(
             @Valid @RequestBody ForgotPasswordRequestDTO request
@@ -80,6 +168,16 @@ public class AuthController {
     /**
      * Resets the user's password using a valid single-use reset token.
      */
+    @Operation(
+            summary = "Reset password using token",
+            description = "Validates a single-use password reset token and updates the user's BCrypt password. Public endpoint."
+    )
+    @SecurityRequirements
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Password updated successfully"),
+            @ApiResponse(responseCode = "400", description = "Invalid/expired token or weak password",
+                    content = @Content(schema = @Schema(implementation = GlobalExceptionHandler.ErrorResponse.class)))
+    })
     @PostMapping("/reset-password")
     public ResponseEntity<MessageResponseDTO> resetPassword(
             @Valid @RequestBody ResetPasswordRequestDTO request

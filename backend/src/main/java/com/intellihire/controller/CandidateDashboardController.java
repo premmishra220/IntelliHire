@@ -1,5 +1,6 @@
 package com.intellihire.controller;
 
+import com.intellihire.config.OpenApiConfig;
 import com.intellihire.dto.CandidateApplicationStatsDTO;
 import com.intellihire.dto.CandidateDashboardDTO;
 import com.intellihire.dto.CandidateProfileRequestDTO;
@@ -9,6 +10,12 @@ import com.intellihire.dto.PagedResponseDTO;
 import com.intellihire.dto.ResumeSummaryDTO;
 import com.intellihire.entity.ApplicationStatus;
 import com.intellihire.service.CandidateDashboardService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.Set;
 import org.springframework.data.domain.PageRequest;
@@ -30,6 +37,8 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/candidates")
+@Tag(name = "Candidate Dashboard", description = "Authenticated candidate self-service profile, applications, resumes, and stats.")
+@SecurityRequirement(name = OpenApiConfig.BEARER_AUTH_SCHEME)
 public class CandidateDashboardController {
 
     private static final int MAX_PAGE_SIZE = 100;
@@ -45,6 +54,12 @@ public class CandidateDashboardController {
     /**
      * Creates a candidate profile linked to the authenticated {@code CANDIDATE} user.
      */
+    @Operation(summary = "Create my candidate profile", description = "Creates a candidate profile linked to the authenticated CANDIDATE user. Requires CANDIDATE role.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "201", description = "Candidate profile created"),
+            @ApiResponse(responseCode = "400", description = "Validation error or duplicate profile"),
+            @ApiResponse(responseCode = "403", description = "Requires CANDIDATE role")
+    })
     @PostMapping("/profile")
     public ResponseEntity<CandidateResponseDTO> createMyProfile(
             @Valid @RequestBody CandidateProfileRequestDTO request,
@@ -57,6 +72,7 @@ public class CandidateDashboardController {
     /**
      * Retrieves the authenticated candidate's own profile.
      */
+    @Operation(summary = "Get my candidate profile", description = "Returns the authenticated candidate's profile and linked resumes. Requires CANDIDATE role.")
     @GetMapping("/profile/me")
     public ResponseEntity<CandidateResponseDTO> getMyProfile(Authentication authentication) {
         return ResponseEntity.ok(candidateDashboardService.getMyProfile(authentication.getName()));
@@ -65,6 +81,7 @@ public class CandidateDashboardController {
     /**
      * Updates the authenticated candidate's own profile.
      */
+    @Operation(summary = "Update my candidate profile", description = "Updates the authenticated candidate's own profile details. Requires CANDIDATE role.")
     @PutMapping("/profile/me")
     public ResponseEntity<CandidateResponseDTO> updateMyProfile(
             @Valid @RequestBody CandidateProfileRequestDTO request,
@@ -76,6 +93,7 @@ public class CandidateDashboardController {
     /**
      * Returns the authenticated candidate's aggregated dashboard summary.
      */
+    @Operation(summary = "Get candidate dashboard overview", description = "Returns profile summary, application counts, recent applications, and uploaded resumes. Requires CANDIDATE role.")
     @GetMapping("/dashboard")
     public ResponseEntity<CandidateDashboardDTO> getDashboard(Authentication authentication) {
         return ResponseEntity.ok(candidateDashboardService.getDashboard(authentication.getName()));
@@ -84,9 +102,10 @@ public class CandidateDashboardController {
     /**
      * Returns paginated and sorted applications submitted by the authenticated candidate.
      */
+    @Operation(summary = "List my job applications", description = "Returns paginated applications submitted by the authenticated candidate with optional status filter. Requires CANDIDATE role.")
     @GetMapping("/dashboard/applications")
     public ResponseEntity<PagedResponseDTO<JobApplicationResponseDTO>> getMyApplications(
-            @RequestParam(value = "status", required = false) ApplicationStatus status,
+            @Parameter(description = "Optional application status filter") @RequestParam(value = "status", required = false) ApplicationStatus status,
             @RequestParam(value = "page", defaultValue = "0") int page,
             @RequestParam(value = "size", defaultValue = "10") int size,
             @RequestParam(value = "sortBy", defaultValue = "appliedAt") String sortBy,
@@ -100,6 +119,7 @@ public class CandidateDashboardController {
     /**
      * Returns paginated and sorted resumes uploaded by the authenticated candidate.
      */
+    @Operation(summary = "List my uploaded resumes", description = "Returns paginated resume summaries belonging to the authenticated candidate. Requires CANDIDATE role.")
     @GetMapping("/dashboard/resumes")
     public ResponseEntity<PagedResponseDTO<ResumeSummaryDTO>> getMyResumes(
             @RequestParam(value = "page", defaultValue = "0") int page,
@@ -115,6 +135,7 @@ public class CandidateDashboardController {
     /**
      * Returns aggregated application counts by status for the authenticated candidate.
      */
+    @Operation(summary = "Get my application statistics", description = "Returns total and per-status application counts for the authenticated candidate. Requires CANDIDATE role.")
     @GetMapping("/dashboard/application-stats")
     public ResponseEntity<CandidateApplicationStatsDTO> getMyApplicationStats(Authentication authentication) {
         return ResponseEntity.ok(candidateDashboardService.getMyApplicationStats(authentication.getName()));

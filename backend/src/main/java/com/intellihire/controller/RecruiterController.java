@@ -1,5 +1,6 @@
 package com.intellihire.controller;
 
+import com.intellihire.config.OpenApiConfig;
 import com.intellihire.dto.JobApplicationResponseDTO;
 import com.intellihire.dto.JobDescriptionResponseDTO;
 import com.intellihire.dto.PagedResponseDTO;
@@ -7,6 +8,12 @@ import com.intellihire.dto.RecruiterRequestDTO;
 import com.intellihire.dto.RecruiterResponseDTO;
 import com.intellihire.entity.ApplicationStatus;
 import com.intellihire.service.RecruiterService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.Set;
 import org.springframework.data.domain.PageRequest;
@@ -29,6 +36,8 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/recruiters")
+@Tag(name = "Recruiter Management", description = "Authenticated recruiter company profile and recruiter-scoped data.")
+@SecurityRequirement(name = OpenApiConfig.BEARER_AUTH_SCHEME)
 public class RecruiterController {
 
     private static final int MAX_PAGE_SIZE = 100;
@@ -44,6 +53,12 @@ public class RecruiterController {
     /**
      * Creates a recruiter company profile linked to the authenticated recruiter user.
      */
+    @Operation(summary = "Create recruiter profile", description = "Creates a company profile linked to the authenticated RECRUITER user. Requires RECRUITER role.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "201", description = "Recruiter profile created"),
+            @ApiResponse(responseCode = "400", description = "Validation error or duplicate profile"),
+            @ApiResponse(responseCode = "403", description = "Requires RECRUITER role")
+    })
     @PostMapping("/profile")
     public ResponseEntity<RecruiterResponseDTO> createProfile(
             @Valid @RequestBody RecruiterRequestDTO request,
@@ -56,6 +71,7 @@ public class RecruiterController {
     /**
      * Retrieves the authenticated recruiter's own profile.
      */
+    @Operation(summary = "Get my recruiter profile", description = "Returns the authenticated recruiter's profile. Requires RECRUITER role.")
     @GetMapping("/profile/me")
     public ResponseEntity<RecruiterResponseDTO> getMyProfile(Authentication authentication) {
         return ResponseEntity.ok(recruiterService.getMyProfile(authentication.getName()));
@@ -64,6 +80,7 @@ public class RecruiterController {
     /**
      * Updates the authenticated recruiter's own profile.
      */
+    @Operation(summary = "Update my recruiter profile", description = "Updates the authenticated recruiter's own company profile. Requires RECRUITER role.")
     @PutMapping("/profile/me")
     public ResponseEntity<RecruiterResponseDTO> updateMyProfile(
             @Valid @RequestBody RecruiterRequestDTO request,
@@ -75,9 +92,10 @@ public class RecruiterController {
     /**
      * Retrieves a recruiter profile by ID (recruiters may access only their own profile; admins may access any).
      */
+    @Operation(summary = "Get recruiter profile by ID", description = "Retrieves a recruiter profile (RECRUITER may view only their own; ADMIN may view any).")
     @GetMapping("/{id}")
     public ResponseEntity<RecruiterResponseDTO> getRecruiterById(
-            @PathVariable("id") Long id,
+            @Parameter(description = "Recruiter profile ID", example = "1") @PathVariable("id") Long id,
             Authentication authentication
     ) {
         boolean isAdmin = authentication.getAuthorities().stream()
@@ -88,6 +106,7 @@ public class RecruiterController {
     /**
      * Lists paginated job postings owned by the authenticated recruiter.
      */
+    @Operation(summary = "List my posted jobs", description = "Lists paginated jobs owned by the authenticated recruiter. Requires RECRUITER role.")
     @GetMapping("/profile/me/jobs")
     public ResponseEntity<PagedResponseDTO<JobDescriptionResponseDTO>> getMyJobs(
             @RequestParam(value = "page", defaultValue = "0") int page,
@@ -103,6 +122,7 @@ public class RecruiterController {
     /**
      * Lists paginated job applications for jobs owned by the authenticated recruiter.
      */
+    @Operation(summary = "List applications for my jobs", description = "Lists paginated applications received for the authenticated recruiter's jobs. Requires RECRUITER role.")
     @GetMapping("/profile/me/applications")
     public ResponseEntity<PagedResponseDTO<JobApplicationResponseDTO>> getMyApplications(
             @RequestParam(value = "status", required = false) ApplicationStatus status,

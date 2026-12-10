@@ -1,5 +1,6 @@
 package com.intellihire.controller;
 
+import com.intellihire.config.OpenApiConfig;
 import com.intellihire.dto.AdminApplicationStatsDTO;
 import com.intellihire.dto.AdminDashboardDTO;
 import com.intellihire.dto.AdminDashboardStatsDTO;
@@ -17,6 +18,11 @@ import com.intellihire.dto.UserStatusUpdateDTO;
 import com.intellihire.entity.ApplicationStatus;
 import com.intellihire.entity.Role;
 import com.intellihire.service.AdminService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Set;
@@ -39,6 +45,8 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/admin")
+@Tag(name = "Admin Management", description = "Administrator platform analytics, user governance, job monitoring, and oversight.")
+@SecurityRequirement(name = OpenApiConfig.BEARER_AUTH_SCHEME)
 public class AdminController {
 
     private static final int MAX_PAGE_SIZE = 100;
@@ -70,6 +78,12 @@ public class AdminController {
     /**
      * Returns the aggregated admin dashboard overview.
      */
+    @Operation(summary = "Get admin dashboard overview", description = "Returns platform statistics, recent users, recent applications, and recent jobs. Requires ADMIN role.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Dashboard retrieved"),
+            @ApiResponse(responseCode = "401", description = "Authentication required"),
+            @ApiResponse(responseCode = "403", description = "Requires ADMIN role")
+    })
     @GetMapping("/dashboard")
     public ResponseEntity<AdminDashboardDTO> getDashboard() {
         return ResponseEntity.ok(adminService.getDashboard());
@@ -78,6 +92,7 @@ public class AdminController {
     /**
      * Returns platform-wide statistics across users, profiles, resumes, jobs, and applications.
      */
+    @Operation(summary = "Get platform-wide statistics", description = "Returns aggregated user, candidate, recruiter, resume, job, and application counts. Requires ADMIN role.")
     @GetMapping("/dashboard/statistics")
     public ResponseEntity<AdminDashboardStatsDTO> getDashboardStatistics() {
         return ResponseEntity.ok(adminService.getDashboardStatistics());
@@ -86,6 +101,7 @@ public class AdminController {
     /**
      * Returns the most recently registered users.
      */
+    @Operation(summary = "List recent users", description = "Returns recently registered user summaries without passwords. Requires ADMIN role.")
     @GetMapping("/dashboard/recent-users")
     public ResponseEntity<List<UserResponseDTO>> getRecentUsers(
             @RequestParam(value = "limit", defaultValue = "5") int limit
@@ -96,6 +112,7 @@ public class AdminController {
     /**
      * Returns the most recently submitted applications.
      */
+    @Operation(summary = "List recent applications", description = "Returns recently submitted job applications across the platform. Requires ADMIN role.")
     @GetMapping("/dashboard/recent-applications")
     public ResponseEntity<List<JobApplicationResponseDTO>> getRecentApplications(
             @RequestParam(value = "limit", defaultValue = "5") int limit
@@ -106,6 +123,7 @@ public class AdminController {
     /**
      * Lists paginated, searchable, and filterable users.
      */
+    @Operation(summary = "Search and filter users", description = "Paginated user listing filtered by name/email keyword, role, and enabled status. Requires ADMIN role.")
     @GetMapping("/users")
     public ResponseEntity<PagedResponseDTO<UserResponseDTO>> getUsers(
             @RequestParam(value = "keyword", required = false) String keyword,
@@ -123,6 +141,7 @@ public class AdminController {
     /**
      * Retrieves a single user by ID.
      */
+    @Operation(summary = "Get user by ID", description = "Retrieves user summary without credentials. Requires ADMIN role.")
     @GetMapping("/users/{id}")
     public ResponseEntity<UserResponseDTO> getUserById(@PathVariable("id") Long id) {
         return ResponseEntity.ok(adminService.getUserById(id));
@@ -131,6 +150,7 @@ public class AdminController {
     /**
      * Enables or disables a user account.
      */
+    @Operation(summary = "Enable or disable a user", description = "Updates user enabled status; prevents admins from disabling themselves. Requires ADMIN role.")
     @RequestMapping(value = "/users/{id}/status", method = {RequestMethod.PUT, RequestMethod.PATCH})
     public ResponseEntity<UserResponseDTO> updateUserStatus(
             @PathVariable("id") Long id,
@@ -143,6 +163,7 @@ public class AdminController {
     /**
      * Updates a user's assigned role.
      */
+    @Operation(summary = "Update user role", description = "Updates user role (ADMIN/RECRUITER/CANDIDATE); prevents admins from demoting themselves. Requires ADMIN role.")
     @RequestMapping(value = "/users/{id}/role", method = {RequestMethod.PUT, RequestMethod.PATCH})
     public ResponseEntity<UserResponseDTO> updateUserRole(
             @PathVariable("id") Long id,
@@ -155,6 +176,7 @@ public class AdminController {
     /**
      * Lists paginated, searchable, and filterable candidates.
      */
+    @Operation(summary = "List and search candidates", description = "Paginated candidate search filtered by keyword, location, and resume skill. Requires ADMIN role.")
     @GetMapping("/candidates")
     public ResponseEntity<PagedResponseDTO<CandidateResponseDTO>> getCandidates(
             @RequestParam(value = "keyword", required = false) String keyword,
@@ -172,6 +194,7 @@ public class AdminController {
     /**
      * Retrieves a candidate profile and linked resume summaries.
      */
+    @Operation(summary = "Get candidate profile by ID", description = "Retrieves candidate profile and linked resume summaries. Requires ADMIN role.")
     @GetMapping("/candidates/{id}")
     public ResponseEntity<CandidateResponseDTO> getCandidateById(@PathVariable("id") Long id) {
         return ResponseEntity.ok(adminService.getCandidateById(id));
@@ -180,6 +203,7 @@ public class AdminController {
     /**
      * Lists paginated resumes uploaded by a specific candidate.
      */
+    @Operation(summary = "List candidate resumes", description = "Returns paginated resumes linked to the specified candidate. Requires ADMIN role.")
     @GetMapping("/candidates/{id}/resumes")
     public ResponseEntity<PagedResponseDTO<ResumeSummaryDTO>> getCandidateResumes(
             @PathVariable("id") Long id,
@@ -195,6 +219,7 @@ public class AdminController {
     /**
      * Lists paginated and searchable recruiters.
      */
+    @Operation(summary = "List and search recruiters", description = "Paginated recruiter directory filtered by keyword, industry, and location. Requires ADMIN role.")
     @GetMapping("/recruiters")
     public ResponseEntity<PagedResponseDTO<RecruiterResponseDTO>> getRecruiters(
             @RequestParam(value = "keyword", required = false) String keyword,
@@ -212,6 +237,7 @@ public class AdminController {
     /**
      * Retrieves a recruiter profile by ID.
      */
+    @Operation(summary = "Get recruiter profile by ID", description = "Retrieves any recruiter's company profile. Requires ADMIN role.")
     @GetMapping("/recruiters/{id}")
     public ResponseEntity<RecruiterResponseDTO> getRecruiterById(
             @PathVariable("id") Long id,
@@ -223,6 +249,7 @@ public class AdminController {
     /**
      * Lists paginated job postings created by a specific recruiter.
      */
+    @Operation(summary = "List recruiter's job postings", description = "Lists paginated jobs created by a specific recruiter. Requires ADMIN role.")
     @GetMapping("/recruiters/{id}/jobs")
     public ResponseEntity<PagedResponseDTO<JobDescriptionResponseDTO>> getRecruiterJobs(
             @PathVariable("id") Long id,
@@ -241,6 +268,7 @@ public class AdminController {
     /**
      * Lists paginated job postings across the platform with filters.
      */
+    @Operation(summary = "List and filter all job postings", description = "Paginated job directory filtered by recruiterId, keyword, active status, and location. Requires ADMIN role.")
     @GetMapping("/jobs")
     public ResponseEntity<PagedResponseDTO<JobDescriptionResponseDTO>> getJobs(
             @RequestParam(value = "recruiterId", required = false) Long recruiterId,
@@ -259,6 +287,7 @@ public class AdminController {
     /**
      * Retrieves a single job posting by ID.
      */
+    @Operation(summary = "Get job posting by ID", description = "Retrieves a single job posting. Requires ADMIN role.")
     @GetMapping("/jobs/{id}")
     public ResponseEntity<JobDescriptionResponseDTO> getJobById(@PathVariable("id") Long id) {
         return ResponseEntity.ok(adminService.getJobById(id));
@@ -267,6 +296,7 @@ public class AdminController {
     /**
      * Activates or deactivates any job posting.
      */
+    @Operation(summary = "Activate or deactivate a job posting", description = "Updates the active status of any job posting on the platform. Requires ADMIN role.")
     @RequestMapping(value = "/jobs/{id}/status", method = {RequestMethod.PUT, RequestMethod.PATCH})
     public ResponseEntity<JobDescriptionResponseDTO> updateJobStatus(
             @PathVariable("id") Long id,
@@ -278,6 +308,7 @@ public class AdminController {
     /**
      * Monitors platform job activity with per-job application funnel statistics.
      */
+    @Operation(summary = "Monitor platform job activity", description = "Lists jobs enriched with per-job application funnel breakdown counts. Requires ADMIN role.")
     @GetMapping("/jobs/activity")
     public ResponseEntity<PagedResponseDTO<AdminJobActivityDTO>> monitorJobActivity(
             @RequestParam(value = "recruiterId", required = false) Long recruiterId,
@@ -296,6 +327,7 @@ public class AdminController {
     /**
      * Monitors application funnel activity for a specific job posting.
      */
+    @Operation(summary = "Get job activity by ID", description = "Returns application funnel metrics for a single job posting. Requires ADMIN role.")
     @GetMapping("/jobs/{id}/activity")
     public ResponseEntity<AdminJobActivityDTO> getJobActivityById(@PathVariable("id") Long id) {
         return ResponseEntity.ok(adminService.getJobActivityById(id));
@@ -304,6 +336,7 @@ public class AdminController {
     /**
      * Lists paginated applications across the platform filtered by status, candidate, or job.
      */
+    @Operation(summary = "List and filter all applications", description = "Paginated platform applications filtered by status, candidateId, and jobId. Requires ADMIN role.")
     @GetMapping("/applications")
     public ResponseEntity<PagedResponseDTO<JobApplicationResponseDTO>> getApplications(
             @RequestParam(value = "status", required = false) ApplicationStatus status,
@@ -321,6 +354,7 @@ public class AdminController {
     /**
      * Returns platform-wide application counts grouped by status.
      */
+    @Operation(summary = "Get platform application statistics", description = "Returns total and per-status application counts across IntelliHire. Requires ADMIN role.")
     @GetMapping("/applications/statistics")
     public ResponseEntity<AdminApplicationStatsDTO> getApplicationStatistics() {
         return ResponseEntity.ok(adminService.getApplicationStatistics());

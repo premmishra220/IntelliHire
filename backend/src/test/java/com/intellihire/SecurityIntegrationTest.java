@@ -956,6 +956,38 @@ class SecurityIntegrationTest {
                 .andExpect(jsonPath("$.matchPercentage").value(66.67));
     }
 
+    @Test
+    void swaggerUiAndOpenApiDocs_areAccessibleWithoutAuthenticationWhileApisStaySecured() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.info.title").value("IntelliHire – AI Powered Recruitment Platform"))
+                .andExpect(jsonPath("$.info.version").value("1.0.0"))
+                .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.type").value("http"))
+                .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.scheme").value("bearer"))
+                .andExpect(jsonPath("$.paths['/api/auth/login']").exists())
+                .andExpect(jsonPath("$.paths['/api/resumes/upload']").exists())
+                .andExpect(jsonPath("$.paths['/api/resumes/{id}/analyze']").exists())
+                .andExpect(jsonPath("$.paths['/api/jobs']").exists())
+                .andExpect(jsonPath("$.paths['/api/matching/resume/{resumeId}/job/{jobId}']").exists())
+                .andExpect(jsonPath("$.paths['/api/matching/semantic/resume/{resumeId}/job/{jobId}']").exists())
+                .andExpect(jsonPath("$.paths['/api/candidates']").exists())
+                .andExpect(jsonPath("$.paths['/api/applications']").exists())
+                .andExpect(jsonPath("$.paths['/api/candidates/dashboard']").exists())
+                .andExpect(jsonPath("$.paths['/api/recruiters/profile/me']").exists())
+                .andExpect(jsonPath("$.paths['/api/recruiters/dashboard']").exists())
+                .andExpect(jsonPath("$.paths['/api/admin/dashboard']").exists());
+
+        mockMvc.perform(get("/swagger-ui.html"))
+                .andExpect(status().is3xxRedirection());
+
+        mockMvc.perform(get("/swagger-ui/index.html"))
+                .andExpect(status().isOk());
+
+        // Business endpoints remain protected when accessed unauthenticated
+        mockMvc.perform(get("/api/jobs")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/admin/dashboard")).andExpect(status().isUnauthorized());
+    }
+
     private String extractToken(MvcResult result) throws Exception {
         JsonNode root = objectMapper.readTree(result.getResponse().getContentAsString());
         return root.get("accessToken").asText();
