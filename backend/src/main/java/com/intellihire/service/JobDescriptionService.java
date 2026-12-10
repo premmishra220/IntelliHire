@@ -1,0 +1,158 @@
+package com.intellihire.service;
+
+import com.intellihire.entity.JobDescription;
+import com.intellihire.repository.JobDescriptionRepository;
+import jakarta.persistence.EntityNotFoundException;
+import java.util.List;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Service layer encapsulating business logic and persistence operations for {@link JobDescription} entities.
+ */
+@Service
+public class JobDescriptionService {
+
+    private final JobDescriptionRepository jobDescriptionRepository;
+
+    /**
+     * Constructs a {@code JobDescriptionService} with its required repository dependency.
+     *
+     * @param jobDescriptionRepository repository used for job description CRUD and search queries
+     */
+    public JobDescriptionService(JobDescriptionRepository jobDescriptionRepository) {
+        this.jobDescriptionRepository = jobDescriptionRepository;
+    }
+
+    /**
+     * Validates, normalizes, and persists a new {@link JobDescription}.
+     *
+     * @param job job description details to create
+     * @return the persisted {@link JobDescription} with generated ID and timestamp
+     * @throws IllegalArgumentException if {@code job} or its required fields are missing
+     */
+    @Transactional
+    public JobDescription createJob(JobDescription job) {
+        validateJobInput(job);
+        JobDescription newJob = new JobDescription();
+        applyNormalizedFields(newJob, job);
+        return jobDescriptionRepository.save(newJob);
+    }
+
+    /**
+     * Retrieves all stored job descriptions.
+     *
+     * @return list of all {@link JobDescription} records
+     */
+    @Transactional(readOnly = true)
+    public List<JobDescription> getAllJobs() {
+        return jobDescriptionRepository.findAll();
+    }
+
+    /**
+     * Retrieves a job description by its ID.
+     *
+     * @param id ID of the job description
+     * @return matching {@link JobDescription}
+     * @throws IllegalArgumentException if {@code id} is {@code null} or non-positive
+     * @throws EntityNotFoundException  if no job description exists with the given ID
+     */
+    @Transactional(readOnly = true)
+    public JobDescription getJobById(Long id) {
+        if (id == null || id <= 0) {
+            throw new IllegalArgumentException("Job ID must be a positive number");
+        }
+        return jobDescriptionRepository.findById(id)
+                .orElseThrow(() -> new EntityNotFoundException("Job description not found with id: " + id));
+    }
+
+    /**
+     * Updates an existing job description identified by its ID.
+     *
+     * @param id         ID of the existing job description
+     * @param updatedJob updated field values
+     * @return the updated and persisted {@link JobDescription}
+     * @throws IllegalArgumentException if {@code id} or {@code updatedJob} is invalid
+     * @throws EntityNotFoundException  if no job description exists with the given ID
+     */
+    @Transactional
+    public JobDescription updateJob(Long id, JobDescription updatedJob) {
+        JobDescription existingJob = getJobById(id);
+        validateJobInput(updatedJob);
+        applyNormalizedFields(existingJob, updatedJob);
+        return jobDescriptionRepository.save(existingJob);
+    }
+
+    /**
+     * Deletes an existing job description by its ID.
+     *
+     * @param id ID of the job description to delete
+     * @throws IllegalArgumentException if {@code id} is {@code null} or non-positive
+     * @throws EntityNotFoundException  if no job description exists with the given ID
+     */
+    @Transactional
+    public void deleteJob(Long id) {
+        JobDescription existingJob = getJobById(id);
+        jobDescriptionRepository.delete(existingJob);
+    }
+
+    /**
+     * Searches for job descriptions by company name (case-insensitive).
+     *
+     * @param companyName company name to filter by
+     * @return list of matching {@link JobDescription} records
+     * @throws IllegalArgumentException if {@code companyName} is {@code null} or blank
+     */
+    @Transactional(readOnly = true)
+    public List<JobDescription> searchByCompany(String companyName) {
+        String normalizedCompany = requireNonBlank(companyName, "Company name must not be null or blank");
+        return jobDescriptionRepository.findByCompanyNameIgnoreCase(normalizedCompany);
+    }
+
+    /**
+     * Searches for job descriptions whose title contains the given keyword (case-insensitive).
+     *
+     * @param jobTitle keyword to match within job titles
+     * @return list of matching {@link JobDescription} records
+     * @throws IllegalArgumentException if {@code jobTitle} is {@code null} or blank
+     */
+    @Transactional(readOnly = true)
+    public List<JobDescription> searchByTitle(String jobTitle) {
+        String normalizedTitle = requireNonBlank(jobTitle, "Job title search keyword must not be null or blank");
+        return jobDescriptionRepository.findByJobTitleContainingIgnoreCase(normalizedTitle);
+    }
+
+    private void validateJobInput(JobDescription job) {
+        if (job == null) {
+            throw new IllegalArgumentException("Job description must not be null");
+        }
+        requireNonBlank(job.getJobTitle(), "Job title must not be null or blank");
+        requireNonBlank(job.getJobDescription(), "Job description text must not be null or blank");
+    }
+
+    private void applyNormalizedFields(JobDescription target, JobDescription source) {
+        target.setJobTitle(source.getJobTitle().trim());
+        target.setCompanyName(trimToNull(source.getCompanyName()));
+        target.setJobDescription(source.getJobDescription().trim());
+        target.setRequiredSkills(trimToNull(source.getRequiredSkills()));
+        target.setExperienceRequired(trimToNull(source.getExperienceRequired()));
+        target.setLocation(trimToNull(source.getLocation()));
+        target.setEmploymentType(trimToNull(source.getEmploymentType()));
+    }
+
+    private String requireNonBlank(String value, String message) {
+        String trimmed = trimToNull(value);
+        if (trimmed == null) {
+            throw new IllegalArgumentException(message);
+        }
+        return trimmed;
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+}

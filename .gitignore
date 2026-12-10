@@ -1,0 +1,56 @@
+# Java compiled files
+*.class
+
+# Maven
+target/
+!.mvn/wrapper/maven-wrapper.jar
+
+# Logs
+*.log
+logs/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Spring Boot configuration containing secrets
+application-local.properties
+application-local.yml
+application-local.yaml
+
+# Uploaded candidate files and personal data
+uploads/
+uploaded-resumes/
+resumes/
+*.pdf
+*.docx
+
+# IDE files
+.idea/
+.vscode/
+*.iml
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Temporary files
+*.tmp
+*.bak
+
+# Node.js
+node_modules/
+dist/
+build/
+.next/
+
+# Python
+__pycache__/
+*.pyc
+
+# Runtime files
+*.pid
+# Personal revision notes
+notes/

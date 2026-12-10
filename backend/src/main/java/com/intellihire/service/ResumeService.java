@@ -1,0 +1,274 @@
+package com.intellihire.service;
+
+import com.intellihire.entity.Resume;
+import com.intellihire.repository.ResumeRepository;
+import jakarta.persistence.EntityNotFoundException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
+
+/**
+ * Service layer encapsulating business logic and file storage for {@link Resume} entities.
+ */
+@Service
+public class ResumeService {
+
+    private static final Logger log = LoggerFactory.getLogger(ResumeService.class);
+
+    public static final long MAX_FILE_SIZE_BYTES = 5L * 1024 * 1024;
+
+    private static final Map<String, String> ALLOWED_FILE_TYPES = Map.of(
+            "pdf", "application/pdf",
+            "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    );
+
+    private final ResumeRepository resumeRepository;
+    private final ResumeParserService resumeParserService;
+    private final Path storageDirectory;
+
+    /**
+     * Constructs a {@code ResumeService} with its repository, parser, and configurable upload directory.
+     *
+     * @param resumeRepository    repository used for resume persistence and lookups
+     * @param resumeParserService service used to extract text from stored resume files
+     * @param resumeUploadDir     directory path where uploaded resume files are stored
+     */
+    public ResumeService(
+            ResumeRepository resumeRepository,
+            ResumeParserService resumeParserService,
+            @Value("${intellihire.storage.resume-dir:${user.home}/intellihire/uploads/resumes}") String resumeUploadDir
+    ) {
+        this.resumeRepository = resumeRepository;
+        this.resumeParserService = resumeParserService;
+        this.storageDirectory = Paths.get(resumeUploadDir).toAbsolutePath().normalize();
+    }
+
+    /**
+     * Validates an uploaded resume file (PDF/DOCX, non-empty, max 5 MB), stores it on disk
+     * with a UUID-based filename, and persists its metadata in the database.
+     *
+     * @param file          uploaded multipart file
+     * @param candidateName optional candidate name
+     * @param email         optional candidate email
+     * @return the persisted {@link Resume} metadata entity
+     */
+    @Transactional
+    public Resume uploadResume(MultipartFile file, String candidateName, String email) {
+        ValidatedFile validatedFile = validateUploadedFile(file);
+        String storedFileName = UUID.randomUUID() + "." + validatedFile.extension();
+        Path targetLocation = resolveStoragePath(storedFileName);
+
+        storeFile(file, targetLocation);
+
+        Resume resume = new Resume(
+                trimToNull(candidateName),
+                normalizeEmail(email),
+                validatedFile.originalFileName(),
+                storedFileName,
+                validatedFile.contentType(),
+                file.getSize()
+        );
+
+        String extractedText = extractAndLogResumeText(targetLocation, resume);
+        resume.setExtractedText(extractedText);
+
+        try {
+            return resumeRepository.save(resume);
+        } catch (RuntimeException ex) {
+            deleteQuietly(targetLocation);
+            throw ex;
+        }
+    }
+
+    /**
+     * Normalizes candidate metadata and persists the given {@link Resume} entity.
+     *
+     * @param resume the resume entity to persist
+     * @return the persisted {@link Resume} with generated identifiers and timestamps
+     * @throws IllegalArgumentException if {@code resume} is {@code null}
+     */
+    @Transactional
+    public Resume saveResume(Resume resume) {
+        if (resume == null) {
+            throw new IllegalArgumentException("Resume must not be null");
+        }
+        resume.setCandidateName(trimToNull(resume.getCandidateName()));
+        resume.setEmail(normalizeEmail(resume.getEmail()));
+        return resumeRepository.save(resume);
+    }
+
+    /**
+     * Finds a resume matching the given candidate email address.
+     *
+     * @param email the candidate email to search for
+     * @return an {@link Optional} containing the matching {@link Resume}, or empty if not found
+     * @throws IllegalArgumentException if {@code email} is {@code null} or blank
+     */
+    @Transactional(readOnly = true)
+    public Optional<Resume> findResumeByEmail(String email) {
+        String normalizedEmail = normalizeEmail(email);
+        if (normalizedEmail == null) {
+            throw new IllegalArgumentException("Candidate email must not be null or blank");
+        }
+        return resumeRepository.findByEmail(normalizedEmail);
+    }
+
+    /**
+     * Retrieves a resume matching the given candidate email address or fails if none exists.
+     *
+     * @param email the candidate email to search for
+     * @return the matching {@link Resume}
+     * @throws IllegalArgumentException if {@code email} is {@code null} or blank
+     * @throws EntityNotFoundException if no resume exists for the given email
+     */
+    @Transactional(readOnly = true)
+    public Resume getResumeByEmail(String email) {
+        return findResumeByEmail(email)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Resume not found for candidate email: " + email.trim()
+                ));
+    }
+
+    public Path getStorageDirectory() {
+        return storageDirectory;
+    }
+
+    private ValidatedFile validateUploadedFile(MultipartFile file) {
+        if (file == null || file.isEmpty() || file.getSize() <= 0) {
+            throw new IllegalArgumentException("Uploaded resume file must not be empty");
+        }
+        if (file.getSize() > MAX_FILE_SIZE_BYTES) {
+            throw new IllegalArgumentException("Uploaded file size exceeds the maximum allowed limit of 5 MB");
+        }
+
+        String rawFilename = file.getOriginalFilename();
+        if (rawFilename == null || rawFilename.isBlank()) {
+            throw new IllegalArgumentException("Uploaded file must have a valid filename");
+        }
+
+        String cleanedPath = StringUtils.cleanPath(rawFilename);
+        if (cleanedPath.contains("..")) {
+            throw new IllegalArgumentException("Filename contains an invalid path sequence: " + rawFilename);
+        }
+
+        String originalFileName = Paths.get(cleanedPath).getFileName().toString().trim();
+        String extension = extractExtension(originalFileName);
+        String expectedContentType = ALLOWED_FILE_TYPES.get(extension);
+        if (expectedContentType == null) {
+            throw new IllegalArgumentException("Only PDF and DOCX files are supported");
+        }
+
+        String normalizedContentType = normalizeContentType(file.getContentType());
+        if (!expectedContentType.equals(normalizedContentType)) {
+            throw new IllegalArgumentException(
+                    "Invalid content type '" + file.getContentType() + "' for ." + extension + " file"
+            );
+        }
+
+        return new ValidatedFile(originalFileName, extension, normalizedContentType);
+    }
+
+    private String extractExtension(String filename) {
+        int lastDot = filename.lastIndexOf('.');
+        if (lastDot <= 0 || lastDot == filename.length() - 1) {
+            return "";
+        }
+        return filename.substring(lastDot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    private String normalizeContentType(String contentType) {
+        if (contentType == null) {
+            return "";
+        }
+        int parameterSeparator = contentType.indexOf(';');
+        String baseType = parameterSeparator >= 0 ? contentType.substring(0, parameterSeparator) : contentType;
+        return baseType.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private Path resolveStoragePath(String storedFileName) {
+        try {
+            Files.createDirectories(storageDirectory);
+        } catch (IOException ex) {
+            throw new IllegalStateException("Could not initialize resume storage directory: " + storageDirectory, ex);
+        }
+
+        Path targetLocation = storageDirectory.resolve(storedFileName).normalize();
+        if (!targetLocation.startsWith(storageDirectory)) {
+            throw new IllegalStateException("Cannot store file outside configured storage directory");
+        }
+        return targetLocation;
+    }
+
+    private void storeFile(MultipartFile file, Path targetLocation) {
+        try (InputStream inputStream = file.getInputStream()) {
+            Files.copy(inputStream, targetLocation, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException ex) {
+            throw new IllegalStateException("Failed to store uploaded resume file", ex);
+        }
+    }
+
+    private String extractAndLogResumeText(Path storedFilePath, Resume savedResume) {
+        try {
+            String extractedText = resumeParserService.extractText(storedFilePath);
+            if (extractedText == null || extractedText.isBlank()) {
+                log.warn(
+                        "No readable text extracted from resume '{}' (stored as '{}'). The document may be empty or scanned.",
+                        savedResume.getOriginalFileName(),
+                        savedResume.getStoredFileName()
+                );
+                System.out.println("=== Extracted Resume Text (" + savedResume.getOriginalFileName()
+                        + ") ===\n[No readable text found]");
+                return null;
+            }
+            System.out.println("=== Extracted Resume Text (" + savedResume.getOriginalFileName()
+                    + ") ===\n" + extractedText + "\n=== End of Extracted Resume Text ===");
+            return extractedText;
+        } catch (RuntimeException ex) {
+            log.warn(
+                    "Unable to extract text from stored resume '{}' ({}): {}",
+                    savedResume.getOriginalFileName(),
+                    savedResume.getStoredFileName(),
+                    ex.getMessage()
+            );
+            return null;
+        }
+    }
+
+    private void deleteQuietly(Path targetLocation) {
+        try {
+            Files.deleteIfExists(targetLocation);
+        } catch (IOException ignored) {
+            // Best-effort cleanup to avoid orphaned files when DB persistence fails.
+        }
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private String normalizeEmail(String email) {
+        String trimmed = trimToNull(email);
+        return trimmed == null ? null : trimmed.toLowerCase(Locale.ROOT);
+    }
+
+    private record ValidatedFile(String originalFileName, String extension, String contentType) {
+    }
+}
