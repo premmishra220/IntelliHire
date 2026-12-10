@@ -28,6 +28,7 @@ import com.intellihire.entity.ApplicationStatus;
 import com.intellihire.entity.Role;
 import com.intellihire.exception.GlobalExceptionHandler;
 import com.intellihire.service.AdminService;
+import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -272,6 +273,46 @@ class AdminControllerTest {
         mockMvc.perform(get("/api/admin/applications/statistics"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.shortlistedCount").value(2));
+    }
+
+    @Test
+    void invalidIdsInvalidRolesAndSelfDemotion_return400Or404() throws Exception {
+        when(adminService.getUserById(0L)).thenThrow(new IllegalArgumentException("User ID must be a positive number"));
+        when(adminService.getUserById(999L)).thenThrow(new EntityNotFoundException("User not found with id: 999"));
+        when(adminService.updateUserRole(eq("admin@intellihire.com"), eq(1L), any(UserRoleUpdateDTO.class)))
+                .thenThrow(new IllegalArgumentException("Administrators cannot demote or change their own ADMIN role"));
+        when(adminService.getCandidateResumes(eq(0L), any(Pageable.class)))
+                .thenThrow(new IllegalArgumentException("Candidate ID must be a positive number"));
+        when(adminService.getRecruiterJobs(eq(-1L), eq(null), eq(null), eq(null), any(Pageable.class)))
+                .thenThrow(new IllegalArgumentException("Recruiter ID must be a positive number"));
+        when(adminService.updateJobStatus(eq(-1L), any(JobStatusUpdateDTO.class)))
+                .thenThrow(new IllegalArgumentException("Job ID must be a positive number"));
+        when(adminService.getJobActivityById(999L))
+                .thenThrow(new EntityNotFoundException("Job description not found with id: 999"));
+
+        mockMvc.perform(get("/api/admin/users/0")).andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/admin/users/999")).andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/admin/users").param("role", "SUPERADMIN")).andExpect(status().isBadRequest());
+
+        mockMvc.perform(put("/api/admin/users/2/role")
+                        .principal(adminAuth("admin@intellihire.com"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"SUPERADMIN\"}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(put("/api/admin/users/1/role")
+                        .principal(adminAuth("admin@intellihire.com"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"CANDIDATE\"}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/admin/candidates/0/resumes")).andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/admin/recruiters/-1/jobs")).andExpect(status().isBadRequest());
+        mockMvc.perform(patch("/api/admin/jobs/-1/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"active\":false}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/admin/jobs/999/activity")).andExpect(status().isNotFound());
     }
 
     private Authentication adminAuth(String email) {

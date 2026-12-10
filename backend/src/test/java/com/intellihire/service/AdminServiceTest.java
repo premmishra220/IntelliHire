@@ -283,8 +283,21 @@ class AdminServiceTest {
         assertThat(appStats.getSelectedCount()).isEqualTo(2L);
 
         assertThatThrownBy(() -> adminService.getUserById(999L)).isInstanceOf(EntityNotFoundException.class);
+        assertThatThrownBy(() -> adminService.getUserById(0L)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> adminService.getCandidateById(-1L)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> adminService.getCandidateResumes(999L, pageable))
                 .isInstanceOf(EntityNotFoundException.class);
+        assertThatThrownBy(() -> adminService.getRecruiterById("admin@intellihire.com", 0L))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> adminService.getRecruiterJobs(999L, null, null, null, pageable))
+                .isInstanceOf(EntityNotFoundException.class);
+        assertThatThrownBy(() -> adminService.getJobActivityById(-5L)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> adminService.updateJobStatus(999L, new JobStatusUpdateDTO(false)))
+                .isInstanceOf(EntityNotFoundException.class);
+        assertThatThrownBy(() -> adminService.getApplications(null, 0L, null, pageable))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> adminService.getApplications(null, null, -2L, pageable))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> adminService.getRecentUsers(0)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> adminService.getRecentApplications(51)).isInstanceOf(IllegalArgumentException.class);
     }

@@ -910,6 +910,36 @@ class SecurityIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalApplications").isNumber());
 
+        mockMvc.perform(get("/api/admin/dashboard/statistics")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalUsers").isNumber());
+        mockMvc.perform(get("/api/admin/dashboard/recent-users")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+        mockMvc.perform(get("/api/admin/dashboard/recent-applications")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+        mockMvc.perform(get("/api/admin/jobs/activity")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isArray());
+
+        // Invalid IDs and invalid role payloads return 400 / 404
+        mockMvc.perform(get("/api/admin/users/0").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/admin/users").header("Authorization", "Bearer " + adminToken).param("role", "INVALID"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(put("/api/admin/users/" + recTwoUser.getId() + "/role")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"SUPERADMIN\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/admin/jobs/999999/activity").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNotFound());
+
         // Existing modules remain operational alongside admin controls
         mockMvc.perform(get("/api/jobs/" + jobId).header("Authorization", "Bearer " + candToken))
                 .andExpect(status().isOk())
