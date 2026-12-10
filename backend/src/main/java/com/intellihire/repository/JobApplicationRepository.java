@@ -99,4 +99,26 @@ public interface JobApplicationRepository extends JpaRepository<JobApplication, 
             GROUP BY ja.status
             """)
     List<Object[]> countApplicationsByStatusForCandidate(@Param("candidateId") Long candidateId);
+
+    @Query("""
+            SELECT ja.status, COUNT(ja)
+            FROM JobApplication ja
+            WHERE ja.jobDescription.recruiter.id = :recruiterId
+            GROUP BY ja.status
+            """)
+    List<Object[]> countApplicationsByStatusForRecruiter(@Param("recruiterId") Long recruiterId);
+
+    @EntityGraph(attributePaths = {"candidate", "jobDescription", "jobDescription.recruiter", "resume"})
+    @Query("""
+            SELECT ja FROM JobApplication ja
+            WHERE ja.jobDescription.recruiter.id = :recruiterId
+              AND (:status IS NULL OR ja.status = :status)
+              AND (:jobId IS NULL OR ja.jobDescription.id = :jobId)
+            """)
+    Page<JobApplication> findRecruiterApplicationsFiltered(
+            @Param("recruiterId") Long recruiterId,
+            @Param("status") ApplicationStatus status,
+            @Param("jobId") Long jobId,
+            Pageable pageable
+    );
 }

@@ -17,6 +17,7 @@ public class JobDescriptionResponseDTO {
     private String location;
     private String employmentType;
     private LocalDateTime createdAt;
+    private boolean active = true;
 
     public JobDescriptionResponseDTO() {
     }
@@ -33,6 +34,23 @@ public class JobDescriptionResponseDTO {
             String employmentType,
             LocalDateTime createdAt
     ) {
+        this(id, recruiterId, jobTitle, companyName, jobDescription, requiredSkills,
+                experienceRequired, location, employmentType, createdAt, true);
+    }
+
+    public JobDescriptionResponseDTO(
+            Long id,
+            Long recruiterId,
+            String jobTitle,
+            String companyName,
+            String jobDescription,
+            String requiredSkills,
+            String experienceRequired,
+            String location,
+            String employmentType,
+            LocalDateTime createdAt,
+            boolean active
+    ) {
         this.id = id;
         this.recruiterId = recruiterId;
         this.jobTitle = jobTitle;
@@ -43,6 +61,15 @@ public class JobDescriptionResponseDTO {
         this.location = location;
         this.employmentType = employmentType;
         this.createdAt = createdAt;
+        this.active = active;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
     }
 
     public Long getId() {

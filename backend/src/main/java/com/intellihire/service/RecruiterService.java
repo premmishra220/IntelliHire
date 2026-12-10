@@ -213,7 +213,8 @@ public class RecruiterService {
                 job.getExperienceRequired(),
                 job.getLocation(),
                 job.getEmploymentType(),
-                job.getCreatedAt()
+                job.getCreatedAt(),
+                job.isActive()
         );
     }
 
