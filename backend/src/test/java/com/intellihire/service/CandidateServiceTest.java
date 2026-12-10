@@ -14,14 +14,21 @@ import com.intellihire.dto.CandidateResponseDTO;
 import com.intellihire.dto.ResumeSummaryDTO;
 import com.intellihire.entity.Candidate;
 import com.intellihire.entity.Resume;
+import com.intellihire.entity.Role;
+import com.intellihire.entity.User;
 import com.intellihire.repository.CandidateRepository;
 import com.intellihire.repository.ResumeRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 class CandidateServiceTest {
 
@@ -31,9 +38,15 @@ class CandidateServiceTest {
 
     @BeforeEach
     void setUp() {
+        SecurityContextHolder.clearContext();
         candidateRepository = mock(CandidateRepository.class);
         resumeRepository = mock(ResumeRepository.class);
         candidateService = new CandidateService(candidateRepository, resumeRepository);
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
     }
 
     @Test
@@ -242,6 +255,24 @@ class CandidateServiceTest {
         assertThatThrownBy(() -> candidateService.unlinkResumeFromCandidate(1L, 11L))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("not linked");
+    }
+
+    @Test
+    void candidateRole_cannotAccessAnotherCandidatesProfileOrResumes() {
+        User ownerUser = new User("Prem", "prem@example.com", "hash", Role.CANDIDATE);
+        Candidate otherCandidate = sampleCandidate(1L, "Prem", "prem@example.com");
+        otherCandidate.setUser(ownerUser);
+
+        when(candidateRepository.findById(1L)).thenReturn(Optional.of(otherCandidate));
+
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "intruder@example.com", null, List.of(new SimpleGrantedAuthority("ROLE_CANDIDATE"))
+        ));
+
+        assertThatThrownBy(() -> candidateService.getCandidateById(1L))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> candidateService.getResumesForCandidate(1L))
+                .isInstanceOf(AccessDeniedException.class);
     }
 
     private Candidate sampleCandidate(Long id, String fullName, String email) {

@@ -21,6 +21,21 @@ public interface CandidateRepository extends JpaRepository<Candidate, Long> {
     Optional<Candidate> findByEmailIgnoreCase(String email);
 
     /**
+     * Finds a candidate profile linked to the given user ID.
+     */
+    Optional<Candidate> findByUserId(Long userId);
+
+    /**
+     * Finds a candidate profile linked to the authenticated user's email.
+     */
+    Optional<Candidate> findByUserEmailIgnoreCase(String email);
+
+    /**
+     * Checks whether a candidate profile is already linked to the given user ID.
+     */
+    boolean existsByUserId(Long userId);
+
+    /**
      * Checks whether any candidate exists with the given email, ignoring case.
      *
      * @param email candidate email to check

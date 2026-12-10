@@ -12,6 +12,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -83,6 +86,7 @@ public class CandidateService {
     @Transactional(readOnly = true)
     public CandidateResponseDTO getCandidateById(Long id) {
         Candidate candidate = getCandidateEntity(id);
+        enforceCandidateOwnershipIfCandidateRole(candidate);
         List<Resume> linkedResumes = resumeRepository.findByCandidateId(candidate.getId());
         return toResponseDTO(candidate, linkedResumes);
     }
@@ -100,6 +104,7 @@ public class CandidateService {
             throw new IllegalArgumentException("Candidate request must not be null");
         }
         Candidate existing = getCandidateEntity(id);
+        enforceCandidateOwnershipIfCandidateRole(existing);
         String fullName = requireNonBlank(request.getFullName(), "Full name must not be null or blank");
         String email = requireNormalizedEmail(request.getEmail());
 
@@ -198,6 +203,7 @@ public class CandidateService {
     @Transactional
     public CandidateResponseDTO linkResumeToCandidate(Long candidateId, Long resumeId) {
         Candidate candidate = getCandidateEntity(candidateId);
+        enforceCandidateOwnershipIfCandidateRole(candidate);
         Resume resume = getResumeEntity(resumeId);
 
         Candidate currentOwner = resume.getCandidate();
@@ -226,7 +232,8 @@ public class CandidateService {
      */
     @Transactional(readOnly = true)
     public List<ResumeSummaryDTO> getResumesForCandidate(Long candidateId) {
-        getCandidateEntity(candidateId);
+        Candidate candidate = getCandidateEntity(candidateId);
+        enforceCandidateOwnershipIfCandidateRole(candidate);
         return resumeRepository.findByCandidateId(candidateId).stream()
                 .map(this::toResumeSummaryDTO)
                 .toList();
@@ -240,7 +247,8 @@ public class CandidateService {
      */
     @Transactional
     public void unlinkResumeFromCandidate(Long candidateId, Long resumeId) {
-        getCandidateEntity(candidateId);
+        Candidate candidate = getCandidateEntity(candidateId);
+        enforceCandidateOwnershipIfCandidateRole(candidate);
         Resume resume = getResumeEntity(resumeId);
 
         Candidate currentOwner = resume.getCandidate();
@@ -348,5 +356,25 @@ public class CandidateService {
                 + Pattern.quote(normalizedSkill)
                 + "(?!" + SKILL_BOUNDARY_CHAR_CLASS + ")";
         return Pattern.compile(regex).matcher(normalizedText).find();
+    }
+
+    private void enforceCandidateOwnershipIfCandidateRole(Candidate candidate) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return;
+        }
+        boolean isPrivileged = authentication.getAuthorities().stream()
+                .anyMatch(auth -> "ROLE_ADMIN".equals(auth.getAuthority()) || "ROLE_RECRUITER".equals(auth.getAuthority()));
+        if (isPrivileged) {
+            return;
+        }
+        boolean isCandidate = authentication.getAuthorities().stream()
+                .anyMatch(auth -> "ROLE_CANDIDATE".equals(auth.getAuthority()));
+        if (!isCandidate) {
+            return;
+        }
+        if (candidate.getUser() == null || !candidate.getUser().getEmail().equalsIgnoreCase(authentication.getName())) {
+            throw new AccessDeniedException("You do not have permission to access another candidate's profile");
+        }
     }
 }

@@ -8,6 +8,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 /**
  * Spring Data JPA repository for performing CRUD and query operations on {@link JobApplication} entities.
@@ -70,4 +72,31 @@ public interface JobApplicationRepository extends JpaRepository<JobApplication, 
             ApplicationStatus status,
             Pageable pageable
     );
+
+    /**
+     * Retrieves paginated applications submitted by a specific candidate.
+     */
+    @EntityGraph(attributePaths = {"candidate", "jobDescription", "jobDescription.recruiter", "jobDescription.recruiter.user", "resume"})
+    Page<JobApplication> findByCandidateId(Long candidateId, Pageable pageable);
+
+    /**
+     * Retrieves paginated applications filtered by status for a specific candidate.
+     */
+    @EntityGraph(attributePaths = {"candidate", "jobDescription", "jobDescription.recruiter", "jobDescription.recruiter.user", "resume"})
+    Page<JobApplication> findByCandidateIdAndStatus(
+            Long candidateId,
+            ApplicationStatus status,
+            Pageable pageable
+    );
+
+    /**
+     * Aggregates application counts grouped by {@link ApplicationStatus} for a candidate.
+     */
+    @Query("""
+            SELECT ja.status, COUNT(ja)
+            FROM JobApplication ja
+            WHERE ja.candidate.id = :candidateId
+            GROUP BY ja.status
+            """)
+    List<Object[]> countApplicationsByStatusForCandidate(@Param("candidateId") Long candidateId);
 }

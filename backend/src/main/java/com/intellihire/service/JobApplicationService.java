@@ -98,6 +98,7 @@ public class JobApplicationService {
 
         Candidate candidate = candidateRepository.findById(candidateId)
                 .orElseThrow(() -> new EntityNotFoundException("Candidate not found with id: " + candidateId));
+        enforceCandidateOwnershipIfCandidateRole(candidate);
 
         JobDescription jobDescription = jobDescriptionRepository.findById(jobId)
                 .orElseThrow(() -> new EntityNotFoundException("Job description not found with id: " + jobId));
@@ -167,7 +168,14 @@ public class JobApplicationService {
     @Transactional(readOnly = true)
     public List<JobApplicationResponseDTO> getApplicationsByCandidate(Long candidateId) {
         Long validCandidateId = requirePositiveId(candidateId, "Candidate ID");
-        if (!candidateRepository.existsById(validCandidateId)) {
+        String candidateEmail = getAuthenticatedCandidateEmailIfNotPrivileged();
+        if (candidateEmail != null) {
+            Candidate candidate = candidateRepository.findById(validCandidateId)
+                    .orElseThrow(() -> new EntityNotFoundException("Candidate not found with id: " + validCandidateId));
+            if (candidate.getUser() == null || !candidate.getUser().getEmail().equalsIgnoreCase(candidateEmail)) {
+                throw new AccessDeniedException("You do not have permission to view another candidate's applications");
+            }
+        } else if (!candidateRepository.existsById(validCandidateId)) {
             throw new EntityNotFoundException("Candidate not found with id: " + validCandidateId);
         }
         return jobApplicationRepository.findByCandidateId(validCandidateId).stream()
@@ -304,5 +312,30 @@ public class JobApplicationService {
         boolean isRecruiter = authentication.getAuthorities().stream()
                 .anyMatch(auth -> "ROLE_RECRUITER".equals(auth.getAuthority()));
         return isRecruiter ? authentication.getName() : null;
+    }
+
+    private void enforceCandidateOwnershipIfCandidateRole(Candidate candidate) {
+        String candidateEmail = getAuthenticatedCandidateEmailIfNotPrivileged();
+        if (candidateEmail == null) {
+            return;
+        }
+        if (candidate.getUser() == null || !candidate.getUser().getEmail().equalsIgnoreCase(candidateEmail)) {
+            throw new AccessDeniedException("You can submit applications only for your own candidate profile");
+        }
+    }
+
+    private String getAuthenticatedCandidateEmailIfNotPrivileged() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return null;
+        }
+        boolean isPrivileged = authentication.getAuthorities().stream()
+                .anyMatch(auth -> "ROLE_ADMIN".equals(auth.getAuthority()) || "ROLE_RECRUITER".equals(auth.getAuthority()));
+        if (isPrivileged) {
+            return null;
+        }
+        boolean isCandidate = authentication.getAuthorities().stream()
+                .anyMatch(auth -> "ROLE_CANDIDATE".equals(auth.getAuthority()));
+        return isCandidate ? authentication.getName() : null;
     }
 }

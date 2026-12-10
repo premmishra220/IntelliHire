@@ -151,7 +151,12 @@ class SecurityIntegrationTest {
     }
 
     private void cleanupTestUsers() {
-        for (String email : new String[]{CANDIDATE_EMAIL, RECRUITER_EMAIL, RECRUITER_TWO_EMAIL, ADMIN_EMAIL}) {
+        for (String email : new String[]{CANDIDATE_EMAIL, TEST_CAND_PROFILE_EMAIL, RECRUITER_EMAIL, RECRUITER_TWO_EMAIL, ADMIN_EMAIL}) {
+            candidateRepository.findByEmailIgnoreCase(email).ifPresent(candidate -> {
+                jobApplicationRepository.findByCandidateId(candidate.getId()).forEach(jobApplicationRepository::delete);
+                resumeRepository.findByCandidateId(candidate.getId()).forEach(resumeRepository::delete);
+                candidateRepository.delete(candidate);
+            });
             recruiterRepository.findByUserEmailIgnoreCase(email).ifPresent(recruiter -> {
                 jobApplicationRepository.findByJobDescriptionRecruiterUserEmailIgnoreCase(email)
                         .forEach(jobApplicationRepository::delete);
@@ -168,11 +173,6 @@ class SecurityIntegrationTest {
                 userRepository.delete(user);
             });
         }
-        candidateRepository.findByEmailIgnoreCase(TEST_CAND_PROFILE_EMAIL).ifPresent(candidate -> {
-            jobApplicationRepository.findByCandidateId(candidate.getId()).forEach(jobApplicationRepository::delete);
-            resumeRepository.findByCandidateId(candidate.getId()).forEach(resumeRepository::delete);
-            candidateRepository.delete(candidate);
-        });
         revokedTokenRepository.deleteAll();
     }
 
@@ -372,11 +372,11 @@ class SecurityIntegrationTest {
         mockMvc.perform(delete("/api/jobs/" + job1Id).header("Authorization", "Bearer " + rec2Token))
                 .andExpect(status().isForbidden());
 
-        // Candidate submits an application for Recruiter 1's job
-        Candidate candProfile = candidateRepository.save(
-                new Candidate("Cand Profile", TEST_CAND_PROFILE_EMAIL, null, "Pune", "2 yrs", "Java Dev", "B.Tech")
-        );
-        Resume resume = new Resume("Cand Profile", TEST_CAND_PROFILE_EMAIL, "cv.pdf", "sec-test-" + System.nanoTime() + ".pdf", "application/pdf", 512L);
+        // Candidate submits an application for Recruiter 1's job using their own linked Candidate profile
+        Candidate candProfile = new Candidate("Candidate User", CANDIDATE_EMAIL, null, "Pune", "2 yrs", "Java Dev", "B.Tech");
+        candProfile.setUser(candUser);
+        candProfile = candidateRepository.save(candProfile);
+        Resume resume = new Resume("Candidate User", CANDIDATE_EMAIL, "cv.pdf", "sec-test-" + System.nanoTime() + ".pdf", "application/pdf", 512L);
         resume.setCandidate(candProfile);
         resume = resumeRepository.save(resume);
 
@@ -432,6 +432,118 @@ class SecurityIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"REJECTED\"}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void candidateDashboardAndProfileIsolation_enforcesCandidateRoleAndOwnData() throws Exception {
+        User cand1User = userRepository.save(new User("Cand One", CANDIDATE_EMAIL, passwordEncoder.encode("Pass1234!"), Role.CANDIDATE));
+        User cand2User = userRepository.save(new User("Cand Two", TEST_CAND_PROFILE_EMAIL, passwordEncoder.encode("Pass1234!"), Role.CANDIDATE));
+        User recUser = userRepository.save(new User("Rec One", RECRUITER_EMAIL, passwordEncoder.encode("Pass1234!"), Role.RECRUITER));
+
+        String cand1Token = jwtService.generateToken(cand1User);
+        String cand2Token = jwtService.generateToken(cand2User);
+        String recToken = jwtService.generateToken(recUser);
+
+        // Recruiter cannot access candidate-only profile or dashboard endpoints
+        mockMvc.perform(get("/api/candidates/profile/me").header("Authorization", "Bearer " + recToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/candidates/dashboard").header("Authorization", "Bearer " + recToken))
+                .andExpect(status().isForbidden());
+
+        // Candidate 1 creates, views, and updates their profile
+        MvcResult profileRes = mockMvc.perform(post("/api/candidates/profile")
+                        .header("Authorization", "Bearer " + cand1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "phone": "+91 9876543210",
+                                  "location": "Pune",
+                                  "experience": "1 year",
+                                  "currentDesignation": "Java Developer",
+                                  "education": "B.Tech CSE"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.fullName").value("Cand One"))
+                .andExpect(jsonPath("$.email").value(CANDIDATE_EMAIL))
+                .andReturn();
+        long cand1ProfileId = objectMapper.readTree(profileRes.getResponse().getContentAsString()).get("id").asLong();
+
+        mockMvc.perform(put("/api/candidates/profile/me")
+                        .header("Authorization", "Bearer " + cand1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"location\":\"Bengaluru\",\"experience\":\"2 years\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.location").value("Bengaluru"));
+
+        // Candidate 2 creates their own profile and cannot view Candidate 1's profile or applications
+        mockMvc.perform(post("/api/candidates/profile")
+                        .header("Authorization", "Bearer " + cand2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"location\":\"Delhi\"}"))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/candidates/" + cand1ProfileId).header("Authorization", "Bearer " + cand2Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/applications/candidate/" + cand1ProfileId).header("Authorization", "Bearer " + cand2Token))
+                .andExpect(status().isForbidden());
+
+        // Recruiter posts job, Candidate 1 uploads/links resume and submits application
+        mockMvc.perform(post("/api/recruiters/profile")
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"companyName\":\"Acme Corp\"}"))
+                .andExpect(status().isCreated());
+
+        MvcResult jobRes = mockMvc.perform(post("/api/jobs")
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"jobTitle\":\"Java Engineer\",\"jobDescription\":\"Spring Boot APIs\",\"requiredSkills\":\"Java\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long jobId = objectMapper.readTree(jobRes.getResponse().getContentAsString()).get("id").asLong();
+
+        Candidate cand1Entity = candidateRepository.findById(cand1ProfileId).orElseThrow();
+        Resume resume = new Resume("Cand One", CANDIDATE_EMAIL, "cand1_cv.pdf", "cand1-" + System.nanoTime() + ".pdf", "application/pdf", 512L);
+        resume.setCandidate(cand1Entity);
+        resume = resumeRepository.save(resume);
+
+        mockMvc.perform(post("/api/applications")
+                        .header("Authorization", "Bearer " + cand1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"candidateId\":%d,\"jobId\":%d,\"resumeId\":%d}".formatted(cand1ProfileId, jobId, resume.getId())))
+                .andExpect(status().isCreated());
+
+        // Candidate 1 dashboard shows stats, recent applications, and uploaded resumes; Candidate 2 dashboard stays isolated
+        mockMvc.perform(get("/api/candidates/dashboard").header("Authorization", "Bearer " + cand1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.profile.location").value("Bengaluru"))
+                .andExpect(jsonPath("$.applicationStats.totalApplications").value(1))
+                .andExpect(jsonPath("$.applicationStats.appliedCount").value(1))
+                .andExpect(jsonPath("$.recentApplications[0].jobTitle").value("Java Engineer"))
+                .andExpect(jsonPath("$.uploadedResumes[0].originalFileName").value("cand1_cv.pdf"));
+
+        mockMvc.perform(get("/api/candidates/dashboard/applications")
+                        .header("Authorization", "Bearer " + cand1Token)
+                        .param("status", "APPLIED")
+                        .param("page", "0")
+                        .param("size", "5"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1));
+
+        mockMvc.perform(get("/api/candidates/dashboard/resumes").header("Authorization", "Bearer " + cand1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1));
+
+        mockMvc.perform(get("/api/candidates/dashboard/application-stats").header("Authorization", "Bearer " + cand1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalApplications").value(1))
+                .andExpect(jsonPath("$.appliedCount").value(1));
+
+        mockMvc.perform(get("/api/candidates/dashboard").header("Authorization", "Bearer " + cand2Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.applicationStats.totalApplications").value(0))
+                .andExpect(jsonPath("$.uploadedResumes").isEmpty());
     }
 
     private String extractToken(MvcResult result) throws Exception {
