@@ -41,9 +41,10 @@ public class ResumeController {
     public ResponseEntity<Resume> uploadResume(
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "candidateName", required = false) String candidateName,
-            @RequestParam(value = "email", required = false) String email
+            @RequestParam(value = "email", required = false) String email,
+            @RequestParam(value = "candidateId", required = false) Long candidateId
     ) {
-        Resume savedResume = resumeService.uploadResume(file, candidateName, email);
+        Resume savedResume = resumeService.uploadResume(file, candidateName, email, candidateId);
         return ResponseEntity.status(HttpStatus.CREATED).body(savedResume);
     }
 }

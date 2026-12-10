@@ -1,6 +1,8 @@
 package com.intellihire.service;
 
+import com.intellihire.entity.Candidate;
 import com.intellihire.entity.Resume;
+import com.intellihire.repository.CandidateRepository;
 import com.intellihire.repository.ResumeRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.io.IOException;
@@ -15,6 +17,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,6 +41,7 @@ public class ResumeService {
 
     private final ResumeRepository resumeRepository;
     private final ResumeParserService resumeParserService;
+    private final CandidateRepository candidateRepository;
     private final Path storageDirectory;
 
     /**
@@ -52,8 +56,22 @@ public class ResumeService {
             ResumeParserService resumeParserService,
             @Value("${intellihire.storage.resume-dir:${user.home}/intellihire/uploads/resumes}") String resumeUploadDir
     ) {
+        this(resumeRepository, resumeParserService, null, resumeUploadDir);
+    }
+
+    /**
+     * Constructs a {@code ResumeService} with candidate repository integration for optional resume linking.
+     */
+    @Autowired
+    public ResumeService(
+            ResumeRepository resumeRepository,
+            ResumeParserService resumeParserService,
+            CandidateRepository candidateRepository,
+            @Value("${intellihire.storage.resume-dir:${user.home}/intellihire/uploads/resumes}") String resumeUploadDir
+    ) {
         this.resumeRepository = resumeRepository;
         this.resumeParserService = resumeParserService;
+        this.candidateRepository = candidateRepository;
         this.storageDirectory = Paths.get(resumeUploadDir).toAbsolutePath().normalize();
     }
 
@@ -68,20 +86,46 @@ public class ResumeService {
      */
     @Transactional
     public Resume uploadResume(MultipartFile file, String candidateName, String email) {
+        return uploadResume(file, candidateName, email, null);
+    }
+
+    /**
+     * Validates an uploaded resume file, optionally links it to a {@link Candidate} (by explicit
+     * {@code candidateId} or matching email when present), and persists its metadata in the database.
+     *
+     * @param file          uploaded multipart file
+     * @param candidateName optional candidate name
+     * @param email         optional candidate email
+     * @param candidateId   optional candidate ID to associate with the uploaded resume
+     * @return the persisted {@link Resume} metadata entity
+     */
+    @Transactional
+    public Resume uploadResume(MultipartFile file, String candidateName, String email, Long candidateId) {
+        Candidate linkedCandidate = resolveCandidateForUpload(candidateId, email);
         ValidatedFile validatedFile = validateUploadedFile(file);
         String storedFileName = UUID.randomUUID() + "." + validatedFile.extension();
         Path targetLocation = resolveStoragePath(storedFileName);
 
         storeFile(file, targetLocation);
 
+        String resolvedName = trimToNull(candidateName);
+        if (resolvedName == null && linkedCandidate != null) {
+            resolvedName = linkedCandidate.getFullName();
+        }
+        String resolvedEmail = normalizeEmail(email);
+        if (resolvedEmail == null && linkedCandidate != null) {
+            resolvedEmail = linkedCandidate.getEmail();
+        }
+
         Resume resume = new Resume(
-                trimToNull(candidateName),
-                normalizeEmail(email),
+                resolvedName,
+                resolvedEmail,
                 validatedFile.originalFileName(),
                 storedFileName,
                 validatedFile.contentType(),
                 file.getSize()
         );
+        resume.setCandidate(linkedCandidate);
 
         String extractedText = extractAndLogResumeText(targetLocation, resume);
         resume.setExtractedText(extractedText);
@@ -92,6 +136,26 @@ public class ResumeService {
             deleteQuietly(targetLocation);
             throw ex;
         }
+    }
+
+    private Candidate resolveCandidateForUpload(Long candidateId, String email) {
+        if (candidateId != null) {
+            if (candidateId <= 0) {
+                throw new IllegalArgumentException("Candidate ID must be a positive number");
+            }
+            if (candidateRepository == null) {
+                throw new IllegalStateException("Candidate repository is not configured");
+            }
+            return candidateRepository.findById(candidateId)
+                    .orElseThrow(() -> new EntityNotFoundException("Candidate not found with id: " + candidateId));
+        }
+        if (candidateRepository != null) {
+            String normalizedEmail = normalizeEmail(email);
+            if (normalizedEmail != null) {
+                return candidateRepository.findByEmailIgnoreCase(normalizedEmail).orElse(null);
+            }
+        }
+        return null;
     }
 
     /**

@@ -9,11 +9,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.intellihire.entity.Candidate;
 import com.intellihire.entity.Resume;
+import com.intellihire.repository.CandidateRepository;
 import com.intellihire.repository.ResumeRepository;
+import jakarta.persistence.EntityNotFoundException;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -222,6 +226,39 @@ class ResumeServiceTest {
         try (var files = Files.list(tempStorageDir)) {
             assertThat(files).isEmpty();
         }
+    }
+
+    @Test
+    void uploadResume_withCandidateIdAndMatchingEmailLinksCandidate() throws Exception {
+        CandidateRepository candidateRepository = mock(CandidateRepository.class);
+        ResumeService linkingService = new ResumeService(
+                resumeRepository,
+                resumeParserService,
+                candidateRepository,
+                tempStorageDir.toString()
+        );
+        Candidate candidate = new Candidate("Prem Mishra", "prem@example.com", null, "Pune", null, null, null);
+        candidate.setId(5L);
+
+        when(candidateRepository.findById(5L)).thenReturn(Optional.of(candidate));
+        when(candidateRepository.findByEmailIgnoreCase("prem@example.com")).thenReturn(Optional.of(candidate));
+        when(resumeRepository.save(any(Resume.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        byte[] content = createSamplePdf("Prem Mishra Java Spring Boot");
+        MockMultipartFile file = new MockMultipartFile("file", "cv.pdf", "application/pdf", content);
+
+        Resume linkedById = linkingService.uploadResume(file, null, null, 5L);
+        assertThat(linkedById.getCandidate()).isEqualTo(candidate);
+        assertThat(linkedById.getCandidateName()).isEqualTo("Prem Mishra");
+        assertThat(linkedById.getEmail()).isEqualTo("prem@example.com");
+
+        Resume linkedByEmail = linkingService.uploadResume(file, "Prem Mishra", "PREM@example.com");
+        assertThat(linkedByEmail.getCandidate()).isEqualTo(candidate);
+
+        when(candidateRepository.findById(99L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> linkingService.uploadResume(file, null, null, 99L))
+                .isInstanceOf(EntityNotFoundException.class)
+                .hasMessageContaining("99");
     }
 
     private byte[] createSamplePdf(String text) throws Exception {
