@@ -1,6 +1,11 @@
 package com.intellihire.service;
 
 import com.intellihire.dto.SemanticMatchDTO;
+import com.intellihire.entity.JobDescription;
+import com.intellihire.entity.Resume;
+import com.intellihire.repository.JobDescriptionRepository;
+import com.intellihire.repository.ResumeRepository;
+import jakarta.persistence.EntityNotFoundException;
 import java.util.Locale;
 import java.util.Objects;
 import org.slf4j.Logger;
@@ -19,6 +24,7 @@ public class SemanticMatchingService {
 
     private static final Logger log = LoggerFactory.getLogger(SemanticMatchingService.class);
     private static final int OLLAMA_CONTEXT_WINDOW = 4096;
+    private static final double DETERMINISTIC_TEMPERATURE = 0.1;
 
     private static final String SYSTEM_PROMPT = """
             You are an expert technical recruiter and semantic resume-to-job matching analyst for IntelliHire.
@@ -26,15 +32,18 @@ public class SemanticMatchingService {
 
             EVIDENCE & ANTI-HALLUCINATION RULES:
             1. Base EVERY finding strictly on facts explicitly stated in the provided extracted resume text.
-            2. NEVER invent, assume, infer unstated credentials for, or fabricate candidate skills, work experience, internships, projects, certifications, or durations.
-            3. Analyse all five dimensions using only verified resume evidence:
+            2. NEVER invent, assume, infer unstated credentials for, or fabricate candidate skills, certifications, job titles, internships, projects, or durations.
+            3. NEVER include a required skill in the candidate's background or strengths unless that technology is explicitly written in the resume text.
+            4. NEVER attribute an unrelated certification or project to a missing job requirement; cite only the exact certification or technology name written in the resume.
+            5. Analyse all five dimensions using only verified resume evidence:
                - Relevant skills (exact and semantically related technologies explicitly demonstrated in the resume)
                - Related technical experience (internships, job roles, responsibilities, and durations stated in the resume)
                - Project relevance (projects stated in the resume and how they relate to the job requirements)
-               - Job requirement coverage (how well stated resume evidence covers the job description and required skills)
-               - Missing or unsupported requirements (job requirements or required skills not demonstrated in the resume)
-            4. If a required skill or experience is absent from the resume, treat it as unsupported/missing in skillGaps and explanation—never claim the candidate possesses it.
-            5. NEVER use placeholder strings like "None", "None found", or "N/A" in any array; return [] if an array has no genuine entries.
+               - Job requirement coverage (which stated job requirements and required skills are supported by resume evidence)
+               - Missing or unsupported requirements (ONLY requirements or skills explicitly requested in the provided job description or required skills that are absent from the resume)
+            6. In skillGaps, list ONLY missing requirements explicitly stated in the provided job description or required skills—do NOT introduce external tools or sub-technologies that were not requested.
+            7. Ensure explanation is 100% consistent with matchingStrengths and skillGaps: state clearly which requested skills are demonstrated in the resume and which requested skills are not demonstrated in the resume.
+            8. NEVER use placeholder strings like "None", "None found", or "N/A" in any array; return [] if an array has no genuine entries.
 
             STRICT JSON OUTPUT RULES:
             - Output VALID JSON ONLY matching the exact SemanticMatchDTO schema.
@@ -45,26 +54,94 @@ public class SemanticMatchingService {
 
             FIELD REQUIREMENTS:
             - semanticMatchScore: Number from 0.0 to 100.0 representing overall semantic fit based strictly on verified evidence and job requirement coverage.
-            - relevantExperience: JSON array of factual strings citing relevant roles, internships, and projects from the resume that align with the job. Return [] if none are relevant.
+            - relevantExperience: JSON array of factual strings citing role title, organization, dates (if stated), and concrete relevant technical work or projects from the resume. Return [] if none are relevant.
             - matchingStrengths: JSON array of concrete, evidence-backed strengths linking verified resume skills/projects/experience to job requirements. Return [] if none apply.
-            - skillGaps: JSON array of required skills, tools, or job requirements missing or unsupported in the resume. Return [] if all requirements are covered.
-            - explanation: Single clear, factual summary string (3-5 sentences) explaining requirement coverage, project/experience relevance, and missing or unsupported requirements.
+            - skillGaps: JSON array of required skills or job requirements from the job posting that are missing or not demonstrated in the resume. Return [] if all requirements are covered.
+            - explanation: Single clear, factual summary string (3-4 sentences) strictly consistent with skillGaps and verified resume facts—separating demonstrated skills/experience from missing job requirements without contradicting skillGaps.
             """;
 
     private final ChatClient chatClient;
+    private final ResumeRepository resumeRepository;
+    private final JobDescriptionRepository jobDescriptionRepository;
 
     /**
-     * Constructs a {@code SemanticMatchingService} using Spring AI's auto-configured {@link ChatClient.Builder}.
+     * Constructs a {@code SemanticMatchingService} using Spring AI's auto-configured {@link ChatClient.Builder}
+     * and JPA repositories for ID-based semantic matching.
      *
-     * @param chatClientBuilder builder for creating the {@link ChatClient} backed by Ollama
+     * @param chatClientBuilder        builder for creating the {@link ChatClient} backed by Ollama
+     * @param resumeRepository         repository used to fetch stored {@link Resume} entities
+     * @param jobDescriptionRepository repository used to fetch stored {@link JobDescription} entities
      */
     @Autowired
-    public SemanticMatchingService(ChatClient.Builder chatClientBuilder) {
-        this(Objects.requireNonNull(chatClientBuilder, "ChatClient.Builder must not be null").build());
+    public SemanticMatchingService(
+            ChatClient.Builder chatClientBuilder,
+            ResumeRepository resumeRepository,
+            JobDescriptionRepository jobDescriptionRepository
+    ) {
+        this(
+                Objects.requireNonNull(chatClientBuilder, "ChatClient.Builder must not be null").build(),
+                resumeRepository,
+                jobDescriptionRepository
+        );
     }
 
     SemanticMatchingService(ChatClient chatClient) {
+        this(chatClient, null, null);
+    }
+
+    SemanticMatchingService(
+            ChatClient chatClient,
+            ResumeRepository resumeRepository,
+            JobDescriptionRepository jobDescriptionRepository
+    ) {
         this.chatClient = Objects.requireNonNull(chatClient, "ChatClient must not be null");
+        this.resumeRepository = resumeRepository;
+        this.jobDescriptionRepository = jobDescriptionRepository;
+    }
+
+    /**
+     * Fetches a stored resume and job description by ID and evaluates semantic alignment
+     * via the configured Ollama chat model.
+     *
+     * @param resumeId ID of the persisted {@link Resume}
+     * @param jobId    ID of the persisted {@link JobDescription}
+     * @return validated {@link SemanticMatchDTO} containing score, relevant experience, strengths, gaps, and explanation
+     * @throws IllegalArgumentException if IDs are invalid, extracted resume text is empty, or job description text is blank
+     * @throws EntityNotFoundException  if no resume or job description exists for the given IDs
+     * @throws IllegalStateException    if Ollama fails, returns empty/invalid output, or produces malformed JSON
+     */
+    public SemanticMatchDTO evaluateSemanticMatch(Long resumeId, Long jobId) {
+        if (resumeId == null || resumeId <= 0) {
+            throw new IllegalArgumentException("Resume ID must be a positive number");
+        }
+        if (jobId == null || jobId <= 0) {
+            throw new IllegalArgumentException("Job ID must be a positive number");
+        }
+        if (resumeRepository == null || jobDescriptionRepository == null) {
+            throw new IllegalStateException("Repositories are not configured for ID-based semantic matching");
+        }
+
+        Resume resume = resumeRepository.findById(resumeId)
+                .orElseThrow(() -> new EntityNotFoundException("Resume not found with id: " + resumeId));
+
+        JobDescription jobDescription = jobDescriptionRepository.findById(jobId)
+                .orElseThrow(() -> new EntityNotFoundException("Job description not found with id: " + jobId));
+
+        String extractedText = resume.getExtractedText();
+        if (extractedText == null || extractedText.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Resume with id " + resumeId + " does not contain extracted text for semantic matching"
+            );
+        }
+
+        String descriptionText = jobDescription.getJobDescription();
+        if (descriptionText == null || descriptionText.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Job description with id " + jobId + " does not contain description text for semantic matching"
+            );
+        }
+
+        return evaluateSemanticMatch(extractedText, descriptionText, jobDescription.getRequiredSkills());
     }
 
     /**
@@ -116,7 +193,8 @@ public class SemanticMatchingService {
         try {
             SemanticMatchDTO result = chatClient.prompt()
                     .options(OllamaChatOptions.builder()
-                            .numCtx(OLLAMA_CONTEXT_WINDOW))
+                            .numCtx(OLLAMA_CONTEXT_WINDOW)
+                            .temperature(DETERMINISTIC_TEMPERATURE))
                     .system(SYSTEM_PROMPT)
                     .user(userPrompt)
                     .call()

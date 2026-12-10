@@ -11,7 +11,13 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.intellihire.dto.SemanticMatchDTO;
+import com.intellihire.entity.JobDescription;
+import com.intellihire.entity.Resume;
+import com.intellihire.repository.JobDescriptionRepository;
+import com.intellihire.repository.ResumeRepository;
+import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +31,8 @@ class SemanticMatchingServiceTest {
     private ChatClient chatClient;
     private ChatClient.ChatClientRequestSpec requestSpec;
     private ChatClient.CallResponseSpec callResponseSpec;
+    private ResumeRepository resumeRepository;
+    private JobDescriptionRepository jobDescriptionRepository;
     private SemanticMatchingService semanticMatchingService;
 
     @BeforeEach
@@ -32,7 +40,13 @@ class SemanticMatchingServiceTest {
         chatClient = mock(ChatClient.class);
         requestSpec = mock(ChatClient.ChatClientRequestSpec.class);
         callResponseSpec = mock(ChatClient.CallResponseSpec.class);
-        semanticMatchingService = new SemanticMatchingService(chatClient);
+        resumeRepository = mock(ResumeRepository.class);
+        jobDescriptionRepository = mock(JobDescriptionRepository.class);
+        semanticMatchingService = new SemanticMatchingService(
+                chatClient,
+                resumeRepository,
+                jobDescriptionRepository
+        );
 
         when(chatClient.prompt()).thenReturn(requestSpec);
         when(requestSpec.options(any(ChatOptions.Builder.class))).thenReturn(requestSpec);
@@ -108,7 +122,11 @@ class SemanticMatchingServiceTest {
     void evaluateSemanticMatch_buildsChatClientFromBuilder() {
         ChatClient.Builder builder = mock(ChatClient.Builder.class);
         when(builder.build()).thenReturn(chatClient);
-        SemanticMatchingService serviceFromBuilder = new SemanticMatchingService(builder);
+        SemanticMatchingService serviceFromBuilder = new SemanticMatchingService(
+                builder,
+                resumeRepository,
+                jobDescriptionRepository
+        );
 
         SemanticMatchDTO expected = new SemanticMatchDTO(
                 85.0,
@@ -243,5 +261,90 @@ class SemanticMatchingServiceTest {
         assertThatThrownBy(() -> semanticMatchingService.evaluateSemanticMatch("Resume", "Job", "Java"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Ollama AI");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void evaluateSemanticMatchByIds_fetchesEntitiesAndDelegatesToSemanticMatching() {
+        Resume resume = new Resume(
+                "Prem Mishra",
+                "prem@example.com",
+                "resume.pdf",
+                "stored.pdf",
+                "application/pdf",
+                1024L
+        );
+        resume.setId(1L);
+        resume.setExtractedText("Built REST APIs in Java 21 and Spring Boot with MySQL.");
+
+        JobDescription job = new JobDescription(
+                "Java Backend Developer",
+                "IntelliHire",
+                "Develop Spring Boot backend services and integrate databases.",
+                "Java 21, Spring Boot, MySQL, Docker",
+                "1-3 years",
+                "Remote",
+                "Full-time"
+        );
+        job.setId(2L);
+
+        SemanticMatchDTO expected = new SemanticMatchDTO(
+                80.0,
+                List.of("Built REST APIs in Java 21 and Spring Boot"),
+                List.of("Java 21", "Spring Boot", "MySQL"),
+                List.of("Docker"),
+                "Strong Java and Spring Boot alignment; Docker is not demonstrated."
+        );
+
+        when(resumeRepository.findById(1L)).thenReturn(Optional.of(resume));
+        when(jobDescriptionRepository.findById(2L)).thenReturn(Optional.of(job));
+        when(callResponseSpec.entity(eq(SemanticMatchDTO.class), any(Consumer.class))).thenReturn(expected);
+
+        SemanticMatchDTO actual = semanticMatchingService.evaluateSemanticMatch(1L, 2L);
+
+        assertThat(actual).isEqualTo(expected);
+        verify(resumeRepository).findById(1L);
+        verify(jobDescriptionRepository).findById(2L);
+        ArgumentCaptor<String> userPromptCaptor = ArgumentCaptor.forClass(String.class);
+        verify(requestSpec).user(userPromptCaptor.capture());
+        assertThat(userPromptCaptor.getValue())
+                .contains("Built REST APIs in Java 21 and Spring Boot with MySQL.")
+                .contains("Develop Spring Boot backend services and integrate databases.")
+                .contains("Java 21, Spring Boot, MySQL, Docker");
+    }
+
+    @Test
+    void evaluateSemanticMatchByIds_validatesIdsAndMissingEntitiesAndEmptyText() {
+        assertThatThrownBy(() -> semanticMatchingService.evaluateSemanticMatch(null, 1L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Resume ID");
+        assertThatThrownBy(() -> semanticMatchingService.evaluateSemanticMatch(1L, 0L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Job ID");
+        verifyNoInteractions(resumeRepository, jobDescriptionRepository, chatClient);
+
+        when(resumeRepository.findById(99L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> semanticMatchingService.evaluateSemanticMatch(99L, 1L))
+                .isInstanceOf(EntityNotFoundException.class)
+                .hasMessageContaining("99");
+
+        Resume resume = new Resume("A", "a@example.com", "r.pdf", "u.pdf", "application/pdf", 100L);
+        resume.setId(3L);
+        resume.setExtractedText("   ");
+        JobDescription job = new JobDescription("Dev", "Co", "Desc", "Java", "1 yr", "Remote", "Full-time");
+        job.setId(4L);
+
+        when(resumeRepository.findById(3L)).thenReturn(Optional.of(resume));
+        when(jobDescriptionRepository.findById(4L)).thenReturn(Optional.of(job));
+        assertThatThrownBy(() -> semanticMatchingService.evaluateSemanticMatch(3L, 4L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("extracted text");
+
+        when(jobDescriptionRepository.findById(88L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> semanticMatchingService.evaluateSemanticMatch(3L, 88L))
+                .isInstanceOf(EntityNotFoundException.class)
+                .hasMessageContaining("88");
+
+        verifyNoInteractions(chatClient);
     }
 }
