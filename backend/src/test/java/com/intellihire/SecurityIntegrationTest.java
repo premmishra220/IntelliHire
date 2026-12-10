@@ -751,6 +751,7 @@ class SecurityIntegrationTest {
 
         String adminToken = jwtService.generateToken(adminUser);
         String recToken = jwtService.generateToken(recUser);
+        String recTwoToken = jwtService.generateToken(recTwoUser);
         String candToken = jwtService.generateToken(candUser);
 
         // Non-admin callers are rejected across admin endpoints
@@ -819,19 +820,34 @@ class SecurityIntegrationTest {
                 .andExpect(jsonPath("$.email").value(RECRUITER_TWO_EMAIL))
                 .andExpect(jsonPath("$.password").doesNotExist());
 
-        // Admin disables/re-enables and promotes another user
+        // Admin disables/re-enables and promotes another user; disabled user's JWT is rejected immediately
         mockMvc.perform(put("/api/admin/users/" + recTwoUser.getId() + "/status")
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"enabled\":false}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.enabled").value(false));
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + recTwoToken))
+                .andExpect(status().isUnauthorized());
+
         mockMvc.perform(put("/api/admin/users/" + recTwoUser.getId() + "/role")
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"role\":\"ADMIN\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("ADMIN"));
+        mockMvc.perform(put("/api/admin/users/" + recTwoUser.getId() + "/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(true));
+        mockMvc.perform(get("/api/admin/users")
+                        .header("Authorization", "Bearer " + recTwoToken)
+                        .param("keyword", "Rec Two")
+                        .param("role", "ADMIN"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1));
 
         // Admin candidate, recruiter, job activity, and application monitoring views work
         mockMvc.perform(get("/api/admin/candidates")
@@ -893,6 +909,21 @@ class SecurityIntegrationTest {
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalApplications").isNumber());
+
+        // Existing modules remain operational alongside admin controls
+        mockMvc.perform(get("/api/jobs/" + jobId).header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.jobTitle").value("Platform Java Architect"));
+        mockMvc.perform(get("/api/recruiters/dashboard").header("Authorization", "Bearer " + recToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.statistics.totalJobs").value(1));
+        mockMvc.perform(get("/api/candidates/dashboard").header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.applicationStats.totalApplications").value(1));
+        mockMvc.perform(post("/api/matching/resume/" + resume.getId() + "/job/" + jobId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.matchPercentage").value(66.67));
     }
 
     private String extractToken(MvcResult result) throws Exception {
