@@ -2,6 +2,7 @@ package com.intellihire.repository;
 
 import com.intellihire.entity.ApplicationStatus;
 import com.intellihire.entity.JobApplication;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
@@ -118,6 +119,35 @@ public interface JobApplicationRepository extends JpaRepository<JobApplication, 
     Page<JobApplication> findRecruiterApplicationsFiltered(
             @Param("recruiterId") Long recruiterId,
             @Param("status") ApplicationStatus status,
+            @Param("jobId") Long jobId,
+            Pageable pageable
+    );
+
+    @Query("""
+            SELECT ja.status, COUNT(ja)
+            FROM JobApplication ja
+            GROUP BY ja.status
+            """)
+    List<Object[]> countAllApplicationsByStatus();
+
+    @Query("""
+            SELECT ja.jobDescription.id, ja.status, COUNT(ja)
+            FROM JobApplication ja
+            WHERE ja.jobDescription.id IN :jobIds
+            GROUP BY ja.jobDescription.id, ja.status
+            """)
+    List<Object[]> countApplicationsByStatusForJobIds(@Param("jobIds") Collection<Long> jobIds);
+
+    @EntityGraph(attributePaths = {"candidate", "jobDescription", "jobDescription.recruiter", "resume"})
+    @Query("""
+            SELECT ja FROM JobApplication ja
+            WHERE (:status IS NULL OR ja.status = :status)
+              AND (:candidateId IS NULL OR ja.candidate.id = :candidateId)
+              AND (:jobId IS NULL OR ja.jobDescription.id = :jobId)
+            """)
+    Page<JobApplication> findAdminApplicationsFiltered(
+            @Param("status") ApplicationStatus status,
+            @Param("candidateId") Long candidateId,
             @Param("jobId") Long jobId,
             Pageable pageable
     );

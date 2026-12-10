@@ -64,4 +64,29 @@ public interface JobDescriptionRepository extends JpaRepository<JobDescription, 
             @Param("location") String location,
             Pageable pageable
     );
+
+    long countByActiveTrue();
+
+    @EntityGraph(attributePaths = {"recruiter", "recruiter.user"})
+    @Query("""
+            SELECT j FROM JobDescription j
+            LEFT JOIN j.recruiter rec
+            WHERE (:recruiterId IS NULL OR rec.id = :recruiterId)
+              AND (:active IS NULL OR j.active = :active)
+              AND (:location IS NULL OR LOWER(COALESCE(j.location, '')) LIKE LOWER(CONCAT('%', :location, '%')))
+              AND (
+                    :keyword IS NULL
+                    OR LOWER(j.jobTitle) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                    OR LOWER(COALESCE(j.companyName, '')) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                    OR LOWER(COALESCE(j.requiredSkills, '')) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                    OR LOWER(j.jobDescription) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                  )
+            """)
+    Page<JobDescription> searchAllJobs(
+            @Param("recruiterId") Long recruiterId,
+            @Param("keyword") String keyword,
+            @Param("active") Boolean active,
+            @Param("location") String location,
+            Pageable pageable
+    );
 }

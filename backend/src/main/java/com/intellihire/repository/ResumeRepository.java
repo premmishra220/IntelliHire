@@ -1,6 +1,7 @@
 package com.intellihire.repository;
 
 import com.intellihire.entity.Resume;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
@@ -37,4 +38,6 @@ public interface ResumeRepository extends JpaRepository<Resume, Long> {
      * Finds paginated resumes linked to the specified candidate ID.
      */
     Page<Resume> findByCandidateId(Long candidateId, Pageable pageable);
+
+    List<Resume> findByCandidateIdIn(Collection<Long> candidateIds);
 }

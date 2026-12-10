@@ -742,6 +742,159 @@ class SecurityIntegrationTest {
                 .andExpect(jsonPath("$.content[0].originalFileName").value("cand_java.pdf"));
     }
 
+    @Test
+    void adminDashboardAndManagement_enforcesAdminRoleSelfProtectionAndPlatformControls() throws Exception {
+        User adminUser = userRepository.save(new User("Admin User", ADMIN_EMAIL, passwordEncoder.encode("Pass1234!"), Role.ADMIN));
+        User recUser = userRepository.save(new User("Rec One", RECRUITER_EMAIL, passwordEncoder.encode("Pass1234!"), Role.RECRUITER));
+        User recTwoUser = userRepository.save(new User("Rec Two", RECRUITER_TWO_EMAIL, passwordEncoder.encode("Pass1234!"), Role.RECRUITER));
+        User candUser = userRepository.save(new User("Cand One", CANDIDATE_EMAIL, passwordEncoder.encode("Pass1234!"), Role.CANDIDATE));
+
+        String adminToken = jwtService.generateToken(adminUser);
+        String recToken = jwtService.generateToken(recUser);
+        String candToken = jwtService.generateToken(candUser);
+
+        // Non-admin callers are rejected across admin endpoints
+        mockMvc.perform(get("/api/admin/dashboard")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/admin/dashboard").header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/admin/dashboard").header("Authorization", "Bearer " + recToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/admin/users").header("Authorization", "Bearer " + recToken))
+                .andExpect(status().isForbidden());
+
+        // Seed recruiter profile, candidate profile, resume, job, and application
+        mockMvc.perform(post("/api/recruiters/profile")
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"companyName\":\"Acme Hiring\",\"industry\":\"FinTech\",\"companyLocation\":\"Pune\"}"))
+                .andExpect(status().isCreated());
+        long recProfileId = recruiterRepository.findByUserEmailIgnoreCase(RECRUITER_EMAIL).orElseThrow().getId();
+
+        MvcResult jobRes = mockMvc.perform(post("/api/recruiters/jobs")
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "jobTitle": "Platform Java Architect",
+                                  "jobDescription": "Design IntelliHire distributed APIs",
+                                  "requiredSkills": "Java 21, Spring Boot, MySQL",
+                                  "location": "Pune"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long jobId = objectMapper.readTree(jobRes.getResponse().getContentAsString()).get("id").asLong();
+
+        Candidate candProfile = new Candidate("Cand One", CANDIDATE_EMAIL, null, "Pune", "3 yrs", "Java Dev", "B.Tech");
+        candProfile.setUser(candUser);
+        candProfile = candidateRepository.save(candProfile);
+        Resume resume = new Resume("Cand One", CANDIDATE_EMAIL, "admin_cv.pdf", "admin-cv-" + System.nanoTime() + ".pdf", "application/pdf", 1024L);
+        resume.setExtractedText("Senior Java 21 Spring Boot engineer");
+        resume.setCandidate(candProfile);
+        resume = resumeRepository.save(resume);
+
+        MvcResult appRes = mockMvc.perform(post("/api/applications")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"candidateId\":%d,\"jobId\":%d,\"resumeId\":%d}".formatted(candProfile.getId(), jobId, resume.getId())))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long appId = objectMapper.readTree(appRes.getResponse().getContentAsString()).get("id").asLong();
+
+        // Admin cannot disable or demote themselves, and password is never exposed
+        mockMvc.perform(put("/api/admin/users/" + adminUser.getId() + "/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":false}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(put("/api/admin/users/" + adminUser.getId() + "/role")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"CANDIDATE\"}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/admin/users/" + recTwoUser.getId())
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value(RECRUITER_TWO_EMAIL))
+                .andExpect(jsonPath("$.password").doesNotExist());
+
+        // Admin disables/re-enables and promotes another user
+        mockMvc.perform(put("/api/admin/users/" + recTwoUser.getId() + "/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false));
+        mockMvc.perform(put("/api/admin/users/" + recTwoUser.getId() + "/role")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"ADMIN\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("ADMIN"));
+
+        // Admin candidate, recruiter, job activity, and application monitoring views work
+        mockMvc.perform(get("/api/admin/candidates")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .param("keyword", "Cand One")
+                        .param("location", "Pune")
+                        .param("skill", "Spring Boot"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].resumes[0].originalFileName").value("admin_cv.pdf"));
+
+        mockMvc.perform(get("/api/admin/candidates/" + candProfile.getId() + "/resumes")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1));
+
+        mockMvc.perform(get("/api/admin/recruiters")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .param("keyword", "Acme Hiring"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1));
+
+        mockMvc.perform(get("/api/admin/recruiters/" + recProfileId + "/jobs")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1));
+
+        mockMvc.perform(patch("/api/admin/jobs/" + jobId + "/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"active\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(false));
+
+        mockMvc.perform(get("/api/admin/jobs/" + jobId + "/activity")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.jobId").value(jobId))
+                .andExpect(jsonPath("$.active").value(false))
+                .andExpect(jsonPath("$.totalApplications").value(1))
+                .andExpect(jsonPath("$.appliedCount").value(1));
+
+        mockMvc.perform(get("/api/admin/applications")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .param("status", "APPLIED")
+                        .param("candidateId", String.valueOf(candProfile.getId()))
+                        .param("jobId", String.valueOf(jobId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].id").value(appId));
+
+        mockMvc.perform(get("/api/admin/dashboard")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.statistics.totalUsers").isNumber())
+                .andExpect(jsonPath("$.recentUsers").isArray())
+                .andExpect(jsonPath("$.recentApplications").isArray());
+
+        mockMvc.perform(get("/api/admin/applications/statistics")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalApplications").isNumber());
+    }
+
     private String extractToken(MvcResult result) throws Exception {
         JsonNode root = objectMapper.readTree(result.getResponse().getContentAsString());
         return root.get("accessToken").asText();

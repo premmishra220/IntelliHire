@@ -3,6 +3,8 @@ package com.intellihire.repository;
 import com.intellihire.entity.Candidate;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -74,4 +76,25 @@ public interface CandidateRepository extends JpaRepository<Candidate, Long> {
               AND LOWER(r.extractedText) LIKE LOWER(CONCAT('%', :skill, '%'))
             """)
     List<Candidate> searchBySkillInResumes(@Param("skill") String skill);
+
+    /**
+     * Searches candidates paginated with optional keyword, location, and resume-skill filters for admin management.
+     */
+    @Query("""
+            SELECT DISTINCT c
+            FROM Candidate c
+            LEFT JOIN c.resumes r
+            WHERE (:keyword IS NULL
+                    OR LOWER(c.fullName) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                    OR LOWER(c.email) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                    OR LOWER(COALESCE(c.currentDesignation, '')) LIKE LOWER(CONCAT('%', :keyword, '%')))
+              AND (:location IS NULL OR LOWER(COALESCE(c.location, '')) LIKE LOWER(CONCAT('%', :location, '%')))
+              AND (:skill IS NULL OR (r.extractedText IS NOT NULL AND LOWER(r.extractedText) LIKE LOWER(CONCAT('%', :skill, '%'))))
+            """)
+    Page<Candidate> searchAdminCandidates(
+            @Param("keyword") String keyword,
+            @Param("location") String location,
+            @Param("skill") String skill,
+            Pageable pageable
+    );
 }

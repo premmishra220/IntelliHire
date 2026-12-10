@@ -58,6 +58,7 @@ public class SecurityConfig {
                                 "/api/auth/reset-password"
                         ).permitAll()
                         .requestMatchers("/api/auth/me", "/api/auth/logout").authenticated()
+                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/recruiters/profile/**").hasRole("RECRUITER")
                         .requestMatchers("/api/recruiters/dashboard/**").hasRole("RECRUITER")
                         .requestMatchers("/api/recruiters/jobs/**").hasRole("RECRUITER")
