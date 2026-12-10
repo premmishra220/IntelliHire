@@ -11,10 +11,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.intellihire.entity.Candidate;
+import com.intellihire.entity.EmailOtpToken;
 import com.intellihire.entity.Resume;
 import com.intellihire.entity.Role;
 import com.intellihire.entity.User;
 import com.intellihire.repository.CandidateRepository;
+import com.intellihire.repository.EmailOtpTokenRepository;
 import com.intellihire.repository.JobApplicationRepository;
 import com.intellihire.repository.JobDescriptionRepository;
 import com.intellihire.repository.PasswordResetTokenRepository;
@@ -22,6 +24,7 @@ import com.intellihire.repository.RecruiterRepository;
 import com.intellihire.repository.ResumeRepository;
 import com.intellihire.repository.RevokedTokenRepository;
 import com.intellihire.repository.UserRepository;
+import com.intellihire.service.EmailOtpNotifier;
 import com.intellihire.service.EmailService;
 import com.intellihire.service.JwtService;
 import com.intellihire.service.PasswordResetNotifier;
@@ -63,6 +66,9 @@ class SecurityIntegrationTest {
     static void configureJwtSecret(DynamicPropertyRegistry registry) {
         registry.add("intellihire.security.jwt.secret", () -> RUNTIME_JWT_SECRET);
         registry.add("intellihire.security.jwt.expiration-ms", () -> "3600000");
+        registry.add("intellihire.mail.enabled", () -> "false");
+        registry.add("spring.mail.username", () -> "");
+        registry.add("spring.mail.password", () -> "");
     }
 
     private static String generateEphemeralSecret() {
@@ -77,6 +83,29 @@ class SecurityIntegrationTest {
         @Primary
         RecordingPasswordResetNotifier recordingPasswordResetNotifier() {
             return new RecordingPasswordResetNotifier();
+        }
+
+        @Bean
+        @Primary
+        RecordingEmailOtpNotifier recordingEmailOtpNotifier() {
+            return new RecordingEmailOtpNotifier();
+        }
+    }
+
+    static class RecordingEmailOtpNotifier implements EmailOtpNotifier {
+        private final Map<String, String> capturedOtps = new ConcurrentHashMap<>();
+
+        @Override
+        public void sendOtp(String email, String fullName, String rawOtp, LocalDateTime expiresAt, long expirationMinutes) {
+            capturedOtps.put(email, rawOtp);
+        }
+
+        String getLastOtp(String email) {
+            return capturedOtps.get(email);
+        }
+
+        void clear() {
+            capturedOtps.clear();
         }
     }
 
@@ -105,6 +134,9 @@ class SecurityIntegrationTest {
 
     @Autowired
     private PasswordResetTokenRepository passwordResetTokenRepository;
+
+    @Autowired
+    private EmailOtpTokenRepository emailOtpTokenRepository;
 
     @Autowired
     private RevokedTokenRepository revokedTokenRepository;
@@ -137,6 +169,9 @@ class SecurityIntegrationTest {
     private RecordingPasswordResetNotifier resetNotifier;
 
     @Autowired
+    private RecordingEmailOtpNotifier otpNotifier;
+
+    @Autowired
     private EmailService emailService;
 
     private MockMvc mockMvc;
@@ -153,6 +188,7 @@ class SecurityIntegrationTest {
     void tearDown() {
         cleanupTestUsers();
         resetNotifier.clear();
+        otpNotifier.clear();
     }
 
     private void cleanupTestUsers() {
@@ -175,6 +211,9 @@ class SecurityIntegrationTest {
                 passwordResetTokenRepository.findAll().stream()
                         .filter(token -> token.getUser().getId().equals(user.getId()))
                         .forEach(passwordResetTokenRepository::delete);
+                emailOtpTokenRepository.findAll().stream()
+                        .filter(token -> token.getUser().getId().equals(user.getId()))
+                        .forEach(emailOtpTokenRepository::delete);
                 userRepository.delete(user);
             });
         }
@@ -258,12 +297,27 @@ class SecurityIntegrationTest {
                         .content("{\"token\":\"%s\",\"newPassword\":\"AnotherPass999!\"}".formatted(rawResetToken)))
                 .andExpect(status().isBadRequest());
 
-        // Login with new password succeeds
+        // Unverified candidate cannot log in until OTP email verification completes
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"UpdatedPass999!\"}".formatted(CANDIDATE_EMAIL)))
+                .andExpect(status().isForbidden());
+
+        String registrationOtp = otpNotifier.getLastOtp(CANDIDATE_EMAIL);
+        assertThat(registrationOtp).matches("^\\d{6}$");
+        mockMvc.perform(post("/api/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"otp\":\"%s\"}".formatted(CANDIDATE_EMAIL, registrationOtp)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("Email verified successfully"));
+
+        // Login with new password succeeds after OTP verification
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"%s\",\"password\":\"UpdatedPass999!\"}".formatted(CANDIDATE_EMAIL)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.accessToken").isNotEmpty());
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.user.emailVerified").value(true));
     }
 
     @Test
@@ -1001,6 +1055,107 @@ class SecurityIntegrationTest {
         assertThat(emailService.sendPasswordResetEmail(
                 CANDIDATE_EMAIL, "sample-token", LocalDateTime.now().plusMinutes(15)
         )).isFalse();
+    }
+
+    @Test
+    void emailOtpVerification_testsInvalidExpiredReusedResendAndAdminSafety() throws Exception {
+        // 1. Register recruiter -> emailVerified=false and OTP stored strictly hashed
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "fullName": "Recruiter OTP",
+                                  "email": "%s",
+                                  "password": "Password123!",
+                                  "role": "RECRUITER"
+                                }
+                                """.formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.user.emailVerified").value(false))
+                .andExpect(jsonPath("$.user.role").value("RECRUITER"));
+
+        String firstOtp = otpNotifier.getLastOtp(RECRUITER_EMAIL);
+        assertThat(firstOtp).matches("^\\d{6}$");
+
+        User recruiter = userRepository.findByEmailIgnoreCase(RECRUITER_EMAIL).orElseThrow();
+        EmailOtpToken storedToken = emailOtpTokenRepository.findTopByUserIdOrderByCreatedAtDescIdDesc(recruiter.getId())
+                .orElseThrow();
+        assertThat(storedToken.getOtpHash()).isNotEqualTo(firstOtp);
+        assertThat(storedToken.getOtpHash()).hasSize(64);
+
+        // 2. Resend cooldown enforced within 60 seconds
+        mockMvc.perform(post("/api/auth/resend-otp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\"}".formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isTooManyRequests());
+
+        // 3. Simulate expired OTP -> rejected with 400
+        storedToken.setExpiresAt(LocalDateTime.now().minusMinutes(1));
+        storedToken.setLastSentAt(LocalDateTime.now().minusMinutes(2));
+        emailOtpTokenRepository.save(storedToken);
+        mockMvc.perform(post("/api/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"otp\":\"%s\"}".formatted(RECRUITER_EMAIL, firstOtp)))
+                .andExpect(status().isBadRequest());
+
+        // 4. Resend after cooldown generates a new OTP; 5 failed attempts lock out that token
+        mockMvc.perform(post("/api/auth/resend-otp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\"}".formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isOk());
+
+        String secondOtp = otpNotifier.getLastOtp(RECRUITER_EMAIL);
+        assertThat(secondOtp).matches("^\\d{6}$");
+        String wrongOtp = "000000".equals(secondOtp) ? "999999" : "000000";
+        for (int i = 0; i < 4; i++) {
+            mockMvc.perform(post("/api/auth/verify-email")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"%s\",\"otp\":\"%s\"}".formatted(RECRUITER_EMAIL, wrongOtp)))
+                    .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(post("/api/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"otp\":\"%s\"}".formatted(RECRUITER_EMAIL, wrongOtp)))
+                .andExpect(status().isTooManyRequests());
+
+        // 5. Resend again (advance cooldown timestamp in test DB), verify valid OTP, block reuse, allow login
+        EmailOtpToken lockedToken = emailOtpTokenRepository.findTopByUserIdOrderByCreatedAtDescIdDesc(recruiter.getId())
+                .orElseThrow();
+        lockedToken.setLastSentAt(LocalDateTime.now().minusMinutes(2));
+        emailOtpTokenRepository.save(lockedToken);
+
+        mockMvc.perform(post("/api/auth/resend-otp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\"}".formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isOk());
+        String validOtp = otpNotifier.getLastOtp(RECRUITER_EMAIL);
+
+        mockMvc.perform(post("/api/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"otp\":\"%s\"}".formatted(RECRUITER_EMAIL, validOtp)))
+                .andExpect(status().isOk());
+
+        // Reusing valid OTP fails
+        mockMvc.perform(post("/api/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"otp\":\"%s\"}".formatted(RECRUITER_EMAIL, validOtp)))
+                .andExpect(status().isBadRequest());
+
+        // Verified recruiter can log in
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.user.emailVerified").value(true));
+
+        // 6. Existing ADMIN account logs in safely without OTP lockout
+        userRepository.save(new User("Admin User", ADMIN_EMAIL, passwordEncoder.encode("AdminPass123!"), Role.ADMIN));
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"AdminPass123!\"}".formatted(ADMIN_EMAIL)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.role").value("ADMIN"));
     }
 
     private String extractToken(MvcResult result) throws Exception {

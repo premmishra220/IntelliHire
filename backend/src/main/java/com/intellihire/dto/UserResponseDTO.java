@@ -13,6 +13,7 @@ public class UserResponseDTO {
     private String email;
     private Role role;
     private boolean enabled;
+    private boolean emailVerified = true;
     private LocalDateTime createdAt;
 
     public UserResponseDTO() {
@@ -26,11 +27,24 @@ public class UserResponseDTO {
             boolean enabled,
             LocalDateTime createdAt
     ) {
+        this(id, fullName, email, role, enabled, true, createdAt);
+    }
+
+    public UserResponseDTO(
+            Long id,
+            String fullName,
+            String email,
+            Role role,
+            boolean enabled,
+            boolean emailVerified,
+            LocalDateTime createdAt
+    ) {
         this.id = id;
         this.fullName = fullName;
         this.email = email;
         this.role = role;
         this.enabled = enabled;
+        this.emailVerified = emailVerified;
         this.createdAt = createdAt;
     }
 
@@ -72,6 +86,14 @@ public class UserResponseDTO {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public boolean isEmailVerified() {
+        return emailVerified;
+    }
+
+    public void setEmailVerified(boolean emailVerified) {
+        this.emailVerified = emailVerified;
     }
 
     public LocalDateTime getCreatedAt() {

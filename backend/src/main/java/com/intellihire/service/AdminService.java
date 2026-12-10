@@ -612,6 +612,7 @@ public class AdminService {
                 user.getEmail(),
                 user.getRole(),
                 user.isEnabled(),
+                user.isEmailVerified(),
                 user.getCreatedAt()
         );
     }

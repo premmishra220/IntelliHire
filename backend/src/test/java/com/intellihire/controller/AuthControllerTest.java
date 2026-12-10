@@ -13,10 +13,13 @@ import com.intellihire.dto.ForgotPasswordRequestDTO;
 import com.intellihire.dto.LoginRequestDTO;
 import com.intellihire.dto.MessageResponseDTO;
 import com.intellihire.dto.RegisterRequestDTO;
+import com.intellihire.dto.ResendOtpRequestDTO;
 import com.intellihire.dto.ResetPasswordRequestDTO;
 import com.intellihire.dto.UserResponseDTO;
+import com.intellihire.dto.VerifyEmailRequestDTO;
 import com.intellihire.entity.Role;
 import com.intellihire.exception.GlobalExceptionHandler;
+import com.intellihire.exception.TooManyRequestsException;
 import com.intellihire.service.AuthService;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -151,5 +154,38 @@ class AuthControllerTest {
                         .content("{\"token\":\"sample-token\",\"newPassword\":\"NewStrongPass123!\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").value("Password has been reset successfully"));
+    }
+
+    @Test
+    void verifyEmailAndResendOtp_handleValidationErrorsAndRateLimits() throws Exception {
+        when(authService.verifyEmail(any(VerifyEmailRequestDTO.class)))
+                .thenReturn(new MessageResponseDTO("Email verified successfully"));
+        when(authService.resendOtp(any(ResendOtpRequestDTO.class)))
+                .thenReturn(new MessageResponseDTO("Verification OTP sent to your email address"));
+
+        mockMvc.perform(post("/api/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"prem@example.com\",\"otp\":\"482910\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("Email verified successfully"));
+
+        // Non-6-digit OTP rejected by @Pattern validation
+        mockMvc.perform(post("/api/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"prem@example.com\",\"otp\":\"12ab\"}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/auth/resend-otp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"prem@example.com\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("Verification OTP sent to your email address"));
+
+        when(authService.resendOtp(any(ResendOtpRequestDTO.class)))
+                .thenThrow(new TooManyRequestsException("Please wait before requesting another verification OTP"));
+        mockMvc.perform(post("/api/auth/resend-otp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"prem@example.com\"}"))
+                .andExpect(status().isTooManyRequests());
     }
 }

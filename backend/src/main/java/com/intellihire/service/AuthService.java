@@ -5,8 +5,10 @@ import com.intellihire.dto.ForgotPasswordRequestDTO;
 import com.intellihire.dto.LoginRequestDTO;
 import com.intellihire.dto.MessageResponseDTO;
 import com.intellihire.dto.RegisterRequestDTO;
+import com.intellihire.dto.ResendOtpRequestDTO;
 import com.intellihire.dto.ResetPasswordRequestDTO;
 import com.intellihire.dto.UserResponseDTO;
+import com.intellihire.dto.VerifyEmailRequestDTO;
 import com.intellihire.entity.PasswordResetToken;
 import com.intellihire.entity.RevokedToken;
 import com.intellihire.entity.Role;
@@ -23,6 +25,7 @@ import java.util.List;
 import java.util.Locale;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -48,6 +51,7 @@ public class AuthService {
     private final AuthenticationManager authenticationManager;
     private final PasswordResetNotifier passwordResetNotifier;
     private final EmailService emailService;
+    private final EmailOtpService emailOtpService;
     private final long resetExpirationMinutes;
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -70,6 +74,32 @@ public class AuthService {
                 authenticationManager,
                 passwordResetNotifier,
                 null,
+                null,
+                resetExpirationMinutes
+        );
+    }
+
+    public AuthService(
+            UserRepository userRepository,
+            PasswordResetTokenRepository passwordResetTokenRepository,
+            RevokedTokenRepository revokedTokenRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            AuthenticationManager authenticationManager,
+            PasswordResetNotifier passwordResetNotifier,
+            EmailService emailService,
+            long resetExpirationMinutes
+    ) {
+        this(
+                userRepository,
+                passwordResetTokenRepository,
+                revokedTokenRepository,
+                passwordEncoder,
+                jwtService,
+                authenticationManager,
+                passwordResetNotifier,
+                emailService,
+                null,
                 resetExpirationMinutes
         );
     }
@@ -84,6 +114,7 @@ public class AuthService {
             AuthenticationManager authenticationManager,
             PasswordResetNotifier passwordResetNotifier,
             EmailService emailService,
+            EmailOtpService emailOtpService,
             @Value("${intellihire.security.password-reset.expiration-minutes:15}") long resetExpirationMinutes
     ) {
         this.userRepository = userRepository;
@@ -94,6 +125,7 @@ public class AuthService {
         this.authenticationManager = authenticationManager;
         this.passwordResetNotifier = passwordResetNotifier;
         this.emailService = emailService;
+        this.emailOtpService = emailOtpService;
         this.resetExpirationMinutes = resetExpirationMinutes;
     }
 
@@ -119,9 +151,12 @@ public class AuthService {
         }
 
         User user = new User(fullName, email, passwordEncoder.encode(rawPassword), role);
+        user.setEmailVerified(false);
         User saved = userRepository.save(user);
         String token = jwtService.generateToken(saved);
-        if (emailService != null) {
+        if (emailOtpService != null) {
+            emailOtpService.issueRegistrationOtp(saved);
+        } else if (emailService != null) {
             emailService.sendRegistrationConfirmation(saved.getEmail(), saved.getFullName(), saved.getRole());
         }
 
@@ -144,8 +179,34 @@ public class AuthService {
         User user = userRepository.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new EntityNotFoundException("User not found with email: " + email));
 
+        if (user.getRole() != Role.ADMIN && !user.isEmailVerified()) {
+            throw new AccessDeniedException(
+                    "Email address is not verified. Please verify your email using the 6-digit OTP before logging in."
+            );
+        }
+
         String token = jwtService.generateToken(user);
         return new AuthResponseDTO(token, "Bearer", jwtService.getJwtExpirationMs(), toUserResponse(user));
+    }
+
+    /**
+     * Verifies a newly registered user's email address with a 6-digit OTP.
+     */
+    public MessageResponseDTO verifyEmail(VerifyEmailRequestDTO request) {
+        if (emailOtpService == null) {
+            throw new IllegalStateException("Email OTP verification service is not configured");
+        }
+        return emailOtpService.verifyEmail(request);
+    }
+
+    /**
+     * Resends an expiring 6-digit email verification OTP subject to rate limits.
+     */
+    public MessageResponseDTO resendOtp(ResendOtpRequestDTO request) {
+        if (emailOtpService == null) {
+            throw new IllegalStateException("Email OTP verification service is not configured");
+        }
+        return emailOtpService.resendOtp(request);
     }
 
     /**
@@ -264,6 +325,7 @@ public class AuthService {
                 user.getEmail(),
                 user.getRole(),
                 user.isEnabled(),
+                user.isEmailVerified(),
                 user.getCreatedAt()
         );
     }

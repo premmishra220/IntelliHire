@@ -6,8 +6,10 @@ import com.intellihire.dto.ForgotPasswordRequestDTO;
 import com.intellihire.dto.LoginRequestDTO;
 import com.intellihire.dto.MessageResponseDTO;
 import com.intellihire.dto.RegisterRequestDTO;
+import com.intellihire.dto.ResendOtpRequestDTO;
 import com.intellihire.dto.ResetPasswordRequestDTO;
 import com.intellihire.dto.UserResponseDTO;
+import com.intellihire.dto.VerifyEmailRequestDTO;
 import com.intellihire.exception.GlobalExceptionHandler;
 import com.intellihire.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -183,5 +185,64 @@ public class AuthController {
             @Valid @RequestBody ResetPasswordRequestDTO request
     ) {
         return ResponseEntity.ok(authService.resetPassword(request));
+    }
+
+    /**
+     * Verifies a newly registered user's email address with a 6-digit OTP.
+     */
+    @Operation(
+            summary = "Verify email using 6-digit OTP",
+            description = "Validates an active, single-use 6-digit OTP sent to the user's email (expires in 5 minutes) and marks the account emailVerified=true. Public endpoint."
+    )
+    @SecurityRequirements
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Email verified successfully"),
+            @ApiResponse(responseCode = "400", description = "Invalid, expired, or already-used OTP",
+                    content = @Content(schema = @Schema(implementation = GlobalExceptionHandler.ErrorResponse.class))),
+            @ApiResponse(responseCode = "429", description = "Maximum verification attempts exceeded",
+                    content = @Content(schema = @Schema(implementation = GlobalExceptionHandler.ErrorResponse.class)))
+    })
+    @PostMapping("/verify-email")
+    public ResponseEntity<MessageResponseDTO> verifyEmail(
+            @io.swagger.v3.oas.annotations.parameters.RequestBody(
+                    description = "Registered email and 6-digit OTP code",
+                    required = true,
+                    content = @Content(examples = @ExampleObject(
+                            value = "{\"email\":\"prem@example.com\",\"otp\":\"482910\"}"
+                    ))
+            )
+            @Valid @RequestBody VerifyEmailRequestDTO request
+    ) {
+        return ResponseEntity.ok(authService.verifyEmail(request));
+    }
+
+    /**
+     * Resends a fresh 6-digit verification OTP subject to cooldown and hourly limits.
+     */
+    @Operation(
+            summary = "Resend email verification OTP",
+            description = "Generates and emails a fresh 6-digit OTP to an unverified user, enforcing resend cooldown and hourly caps. Public endpoint."
+    )
+    @SecurityRequirements
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "OTP dispatched"),
+            @ApiResponse(responseCode = "400", description = "Invalid email or email already verified",
+                    content = @Content(schema = @Schema(implementation = GlobalExceptionHandler.ErrorResponse.class))),
+            @ApiResponse(responseCode = "404", description = "User not found"),
+            @ApiResponse(responseCode = "429", description = "Resend cooldown or hourly limit exceeded",
+                    content = @Content(schema = @Schema(implementation = GlobalExceptionHandler.ErrorResponse.class)))
+    })
+    @PostMapping("/resend-otp")
+    public ResponseEntity<MessageResponseDTO> resendOtp(
+            @io.swagger.v3.oas.annotations.parameters.RequestBody(
+                    description = "Registered email awaiting verification",
+                    required = true,
+                    content = @Content(examples = @ExampleObject(
+                            value = "{\"email\":\"prem@example.com\"}"
+                    ))
+            )
+            @Valid @RequestBody ResendOtpRequestDTO request
+    ) {
+        return ResponseEntity.ok(authService.resendOtp(request));
     }
 }

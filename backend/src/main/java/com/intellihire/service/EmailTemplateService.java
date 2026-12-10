@@ -112,6 +112,23 @@ public class EmailTemplateService {
         ));
     }
 
+    public String renderEmailVerificationOtp(
+            String fullName,
+            String email,
+            String rawOtp,
+            LocalDateTime expiresAt,
+            long expirationMinutes
+    ) {
+        String expiryText = expiresAt != null ? DATE_TIME_FORMATTER.format(expiresAt) : "Soon";
+        return render("email-verification-otp.html", Map.of(
+                "FULL_NAME", safeText(fullName, "User"),
+                "EMAIL", safeText(email, ""),
+                "OTP_CODE", safeText(rawOtp, ""),
+                "EXPIRATION_MINUTES", String.valueOf(expirationMinutes),
+                "EXPIRES_AT", expiryText
+        ));
+    }
+
     private String render(String templateFileName, Map<String, String> placeholders) {
         String template = loadTemplate(templateFileName);
         String rendered = template;

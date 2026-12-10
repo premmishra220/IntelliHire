@@ -169,6 +169,27 @@ public class EmailService {
     }
 
     /**
+     * Sends a 6-digit email verification OTP without ever logging the plaintext OTP.
+     */
+    public boolean sendEmailVerificationOtp(
+            String email,
+            String fullName,
+            String rawOtp,
+            LocalDateTime expiresAt,
+            long expirationMinutes
+    ) {
+        if (!hasText(rawOtp)) {
+            log.warn("Skipped [EMAIL_OTP_VERIFICATION] email for '{}': OTP value was missing.", email);
+            return false;
+        }
+        String subject = "IntelliHire – Verify Your Email Address";
+        String body = templateService.renderEmailVerificationOtp(
+                fullName, email, rawOtp, expiresAt, expirationMinutes
+        );
+        return sendHtmlEmail("EMAIL_OTP_VERIFICATION", email, subject, body);
+    }
+
+    /**
      * Sends an HTML email via {@link JavaMailSender}, swallowing delivery failures so callers
      * never roll back committed application state.
      *

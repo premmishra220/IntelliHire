@@ -13,8 +13,10 @@ import com.intellihire.dto.ForgotPasswordRequestDTO;
 import com.intellihire.dto.LoginRequestDTO;
 import com.intellihire.dto.MessageResponseDTO;
 import com.intellihire.dto.RegisterRequestDTO;
+import com.intellihire.dto.ResendOtpRequestDTO;
 import com.intellihire.dto.ResetPasswordRequestDTO;
 import com.intellihire.dto.UserResponseDTO;
+import com.intellihire.dto.VerifyEmailRequestDTO;
 import com.intellihire.entity.PasswordResetToken;
 import com.intellihire.entity.RevokedToken;
 import com.intellihire.entity.Role;
@@ -30,6 +32,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -245,5 +248,60 @@ class AuthServiceTest {
 
         assertThat(response.getUser().getEmail()).isEqualTo("prem@example.com");
         verify(emailService).sendRegistrationConfirmation("prem@example.com", "Prem Mishra", Role.CANDIDATE);
+    }
+
+    @Test
+    void registerWithOtpAndLoginVerificationGate_enforcesEmailVerificationExceptAdmin() {
+        EmailService emailService = mock(EmailService.class);
+        EmailOtpService emailOtpService = mock(EmailOtpService.class);
+        AuthService authWithOtp = new AuthService(
+                userRepository,
+                passwordResetTokenRepository,
+                revokedTokenRepository,
+                passwordEncoder,
+                jwtService,
+                authenticationManager,
+                passwordResetNotifier,
+                emailService,
+                emailOtpService,
+                15L
+        );
+
+        when(userRepository.existsByEmailIgnoreCase("prem@example.com")).thenReturn(false);
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User u = inv.getArgument(0);
+            u.setId(12L);
+            return u;
+        });
+
+        AuthResponseDTO registered = authWithOtp.register(
+                new RegisterRequestDTO("Prem Mishra", "prem@example.com", "StrongPass123!", Role.CANDIDATE)
+        );
+        assertThat(registered.getUser().isEmailVerified()).isFalse();
+        verify(emailOtpService).issueRegistrationOtp(any(User.class));
+
+        User unverifiedCandidate = new User("Prem Mishra", "prem@example.com", "hash", Role.CANDIDATE);
+        unverifiedCandidate.setId(12L);
+        unverifiedCandidate.setEmailVerified(false);
+        when(userRepository.findByEmailIgnoreCase("prem@example.com")).thenReturn(Optional.of(unverifiedCandidate));
+
+        assertThatThrownBy(() -> authWithOtp.login(new LoginRequestDTO("prem@example.com", "StrongPass123!")))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessageContaining("not verified");
+
+        // Existing ADMIN user logs in safely even if emailVerified flag is false
+        User admin = new User("Admin", "admin@intellihire.com", "hash", Role.ADMIN);
+        admin.setId(99L);
+        admin.setEmailVerified(false);
+        when(userRepository.findByEmailIgnoreCase("admin@intellihire.com")).thenReturn(Optional.of(admin));
+        AuthResponseDTO adminLogin = authWithOtp.login(new LoginRequestDTO("admin@intellihire.com", "AdminPass123!"));
+        assertThat(adminLogin.getAccessToken()).isNotBlank();
+
+        VerifyEmailRequestDTO verifyReq = new VerifyEmailRequestDTO("prem@example.com", "123456");
+        ResendOtpRequestDTO resendReq = new ResendOtpRequestDTO("prem@example.com");
+        authWithOtp.verifyEmail(verifyReq);
+        authWithOtp.resendOtp(resendReq);
+        verify(emailOtpService).verifyEmail(verifyReq);
+        verify(emailOtpService).resendOtp(resendReq);
     }
 }

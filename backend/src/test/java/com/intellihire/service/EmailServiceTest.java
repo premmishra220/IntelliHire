@@ -69,7 +69,19 @@ class EmailServiceTest {
                 "prem@example.com", "raw-token-value", LocalDateTime.of(2026, 12, 11, 2, 0)
         )).isTrue();
 
-        verify(mailSender, org.mockito.Mockito.times(5)).send(any(MimeMessage.class));
+        assertThat(configuredEmailService.sendEmailVerificationOtp(
+                "prem@example.com", "Prem Mishra", "482910", LocalDateTime.of(2026, 12, 11, 2, 5), 5L
+        )).isTrue();
+
+        SmtpEmailOtpNotifier otpNotifier = new SmtpEmailOtpNotifier(configuredEmailService);
+        otpNotifier.sendOtp("prem@example.com", "Prem Mishra", "482910", LocalDateTime.of(2026, 12, 11, 2, 5), 5L);
+
+        verify(mailSender, org.mockito.Mockito.times(7)).send(any(MimeMessage.class));
+
+        String otpHtml = templateService.renderEmailVerificationOtp(
+                "Prem <img src=x>", "prem@example.com", "482910", LocalDateTime.of(2026, 12, 11, 2, 5), 5L
+        );
+        assertThat(otpHtml).contains("482910").contains("5 minutes").contains("&lt;img src=x&gt;");
 
         String escapedHtml = templateService.renderRegistrationConfirmation(
                 "Prem <script>Mishra", "prem@example.com", Role.CANDIDATE, "http://localhost:5173"
