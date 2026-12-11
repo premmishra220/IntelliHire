@@ -15,9 +15,21 @@ logs/
 !.env.example
 
 # Spring Boot configuration containing secrets
+application.properties
+!application.properties.example
 application-local.properties
 application-local.yml
 application-local.yaml
+*-local.properties
+*-local.yml
+*-local.yaml
+application-secrets.*
+secrets.*
+*.pem
+*.key
+*.p12
+*.jks
+!*.example
 
 # Uploaded candidate files and personal data
 uploads/
