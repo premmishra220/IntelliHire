@@ -5,6 +5,7 @@ import com.intellihire.dto.AdminApplicationStatsDTO;
 import com.intellihire.dto.AdminDashboardDTO;
 import com.intellihire.dto.AdminDashboardStatsDTO;
 import com.intellihire.dto.AdminJobActivityDTO;
+import com.intellihire.dto.CandidateRankingDTO;
 import com.intellihire.dto.CandidateResponseDTO;
 import com.intellihire.dto.JobApplicationResponseDTO;
 import com.intellihire.dto.JobDescriptionResponseDTO;
@@ -18,7 +19,9 @@ import com.intellihire.dto.UserStatusUpdateDTO;
 import com.intellihire.entity.ApplicationStatus;
 import com.intellihire.entity.Role;
 import com.intellihire.service.AdminService;
+import com.intellihire.service.CandidateRankingService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -26,6 +29,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -68,11 +72,22 @@ public class AdminController {
     private static final Set<String> ALLOWED_APP_SORT_FIELDS = Set.of(
             "id", "appliedAt", "updatedAt", "status"
     );
+    private static final Set<String> ALLOWED_RANKING_SORT_FIELDS = Set.of(
+            "matchScore", "candidateRank", "ruleBasedMatchScore", "semanticMatchScore",
+            "appliedAt", "candidateName", "status"
+    );
 
     private final AdminService adminService;
+    private final CandidateRankingService candidateRankingService;
 
     public AdminController(AdminService adminService) {
+        this(adminService, null);
+    }
+
+    @Autowired
+    public AdminController(AdminService adminService, CandidateRankingService candidateRankingService) {
         this.adminService = adminService;
+        this.candidateRankingService = candidateRankingService;
     }
 
     /**
@@ -331,6 +346,55 @@ public class AdminController {
     @GetMapping("/jobs/{id}/activity")
     public ResponseEntity<AdminJobActivityDTO> getJobActivityById(@PathVariable("id") Long id) {
         return ResponseEntity.ok(adminService.getJobActivityById(id));
+    }
+
+    /**
+     * Lists paginated, ranked applicants for any job posting across the platform.
+     */
+    @Operation(
+            summary = "Rank candidates for any job posting",
+            description = "Administrative view returning ranked applicants for any job posting with optional filtering, sorting, and semantic evaluation. Requires ADMIN role."
+    )
+    @GetMapping("/jobs/{jobId}/rankings")
+    public ResponseEntity<PagedResponseDTO<CandidateRankingDTO>> getAdminJobRankings(
+            @PathVariable("jobId") Long jobId,
+            @RequestParam(value = "status", required = false) ApplicationStatus status,
+            @RequestParam(value = "candidateId", required = false) Long candidateId,
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "includeSemantic", defaultValue = "false") boolean includeSemantic,
+            @RequestParam(value = "page", defaultValue = "0") int page,
+            @RequestParam(value = "size", defaultValue = "10") int size,
+            @RequestParam(value = "sortBy", defaultValue = "matchScore") String sortBy,
+            @RequestParam(value = "sortDir", defaultValue = "desc") String sortDir
+    ) {
+        if (candidateRankingService == null) {
+            throw new IllegalStateException("CandidateRankingService is not configured");
+        }
+        Pageable pageable = buildPageable(page, size, sortBy, sortDir, ALLOWED_RANKING_SORT_FIELDS);
+        return ResponseEntity.ok(candidateRankingService.getAdminJobCandidateRankings(
+                jobId, status, candidateId, keyword, includeSemantic, pageable
+        ));
+    }
+
+    /**
+     * Retrieves a single candidate's ranking evaluation for any job posting across the platform.
+     */
+    @Operation(
+            summary = "Get candidate ranking for any job posting",
+            description = "Administrative view returning a specific candidate's global rank and score breakdown for a job posting. Requires ADMIN role."
+    )
+    @GetMapping("/jobs/{jobId}/rankings/{candidateId}")
+    public ResponseEntity<CandidateRankingDTO> getAdminCandidateRanking(
+            @Parameter(description = "Job ID", example = "10") @PathVariable("jobId") Long jobId,
+            @Parameter(description = "Candidate ID", example = "25") @PathVariable("candidateId") Long candidateId,
+            @RequestParam(value = "includeSemantic", defaultValue = "false") boolean includeSemantic
+    ) {
+        if (candidateRankingService == null) {
+            throw new IllegalStateException("CandidateRankingService is not configured");
+        }
+        return ResponseEntity.ok(candidateRankingService.getAdminCandidateRankingForJob(
+                jobId, candidateId, includeSemantic
+        ));
     }
 
     /**

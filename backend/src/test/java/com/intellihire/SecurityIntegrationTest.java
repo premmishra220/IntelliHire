@@ -10,10 +10,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.intellihire.entity.ApplicationStatus;
 import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.AuditLog;
 import com.intellihire.entity.Candidate;
 import com.intellihire.entity.EmailOtpToken;
+import com.intellihire.entity.JobApplication;
+import com.intellihire.entity.JobDescription;
 import com.intellihire.entity.Resume;
 import com.intellihire.entity.Role;
 import com.intellihire.entity.User;
@@ -1371,6 +1374,219 @@ class SecurityIntegrationTest {
         for (AuditLog logEntry : auditLogRepository.findAll()) {
             assertThat(logEntry.getDescription()).doesNotContain("Password123!").doesNotContain(candOtp).doesNotContain(candToken);
         }
+    }
+
+    @Test
+    void candidateRanking_endToEndSecurityOwnershipFilteringAndMissingResumeHandling() throws Exception {
+        // 1. Register and verify Recruiter 1, Recruiter 2, Candidate 1, Candidate 2, and create Admin
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "fullName": "Rank Owner",
+                                  "email": "%s",
+                                  "password": "Password123!",
+                                  "role": "RECRUITER"
+                                }
+                                """.formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(RECRUITER_EMAIL);
+        String rec1Token = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "fullName": "Rank Other Recruiter",
+                                  "email": "%s",
+                                  "password": "Password123!",
+                                  "role": "RECRUITER"
+                                }
+                                """.formatted(RECRUITER_TWO_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(RECRUITER_TWO_EMAIL);
+        String rec2Token = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(RECRUITER_TWO_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "fullName": "Rank Top Candidate",
+                                  "email": "%s",
+                                  "password": "Password123!",
+                                  "role": "CANDIDATE"
+                                }
+                                """.formatted(CANDIDATE_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(CANDIDATE_EMAIL);
+        String cand1Token = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(CANDIDATE_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        User adminUser = userRepository.save(new User("Rank Admin", ADMIN_EMAIL, passwordEncoder.encode("AdminPass123!"), Role.ADMIN));
+        String adminToken = jwtService.generateToken(adminUser);
+
+        // 2. Recruiter 1 creates profile and job posting
+        mockMvc.perform(post("/api/recruiters/profile")
+                        .header("Authorization", "Bearer " + rec1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"companyName\":\"RankCorp\",\"companyLocation\":\"Pune\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/recruiters/profile")
+                        .header("Authorization", "Bearer " + rec2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"companyName\":\"OtherCorp\",\"companyLocation\":\"Mumbai\"}"))
+                .andExpect(status().isCreated());
+
+        MvcResult jobRes = mockMvc.perform(post("/api/recruiters/jobs")
+                        .header("Authorization", "Bearer " + rec1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "jobTitle": "Senior Java Developer",
+                                  "jobDescription": "Build REST APIs using Java, Spring Boot, MySQL, and Docker.",
+                                  "requiredSkills": "Java, Spring Boot, MySQL, Docker",
+                                  "experienceRequired": "2-4 years",
+                                  "location": "Pune"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long jobId = objectMapper.readTree(jobRes.getResponse().getContentAsString()).get("id").asLong();
+
+        // Empty ranking result before applications are submitted
+        mockMvc.perform(get("/api/recruiters/jobs/" + jobId + "/rankings")
+                        .header("Authorization", "Bearer " + rec1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0))
+                .andExpect(jsonPath("$.content").isEmpty());
+
+        // 3. Create two candidates with resumes (one valid match, one invalid empty resume text) and submit applications
+        MvcResult cand1ProfileRes = mockMvc.perform(post("/api/candidates/profile")
+                        .header("Authorization", "Bearer " + cand1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"location\":\"Pune\",\"experience\":\"3 years\",\"currentDesignation\":\"Java Dev\",\"education\":\"B.Tech\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long cand1Id = objectMapper.readTree(cand1ProfileRes.getResponse().getContentAsString()).get("id").asLong();
+        Candidate cand1 = candidateRepository.findById(cand1Id).orElseThrow();
+        Resume res1 = new Resume("Rank Top Candidate", CANDIDATE_EMAIL, "top_cv.pdf", "rank-top-" + System.nanoTime() + ".pdf", "application/pdf", 512L);
+        res1.setCandidate(cand1);
+        res1.setExtractedText("Experienced in Java, Spring Boot, and MySQL API development.");
+        res1 = resumeRepository.save(res1);
+
+        Candidate cand2 = candidateRepository.save(new Candidate("Empty Resume Candidate", TEST_CAND_PROFILE_EMAIL, null, "Pune", "5 years", "Architect", "B.Tech"));
+        Resume res2 = new Resume("Empty Resume Candidate", TEST_CAND_PROFILE_EMAIL, "empty_cv.pdf", "rank-empty-" + System.nanoTime() + ".pdf", "application/pdf", 128L);
+        res2.setCandidate(cand2);
+        res2.setExtractedText("   ");
+        res2 = resumeRepository.save(res2);
+
+        MvcResult app1Res = mockMvc.perform(post("/api/applications")
+                        .header("Authorization", "Bearer " + cand1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"candidateId\":%d,\"jobId\":%d,\"resumeId\":%d}".formatted(cand1.getId(), jobId, res1.getId())))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long app1Id = objectMapper.readTree(app1Res.getResponse().getContentAsString()).get("id").asLong();
+
+        mockMvc.perform(put("/api/recruiters/applications/" + app1Id + "/status")
+                        .header("Authorization", "Bearer " + rec1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"SHORTLISTED\"}"))
+                .andExpect(status().isOk());
+
+        JobDescription persistedJob = jobDescriptionRepository.findById(jobId).orElseThrow();
+        jobApplicationRepository.save(new JobApplication(cand2, persistedJob, res2, ApplicationStatus.APPLIED));
+
+        // 4. Security assertions: unauthenticated 401, candidate 403, non-owner recruiter 403, admin on recruiter URL 403
+        mockMvc.perform(get("/api/recruiters/jobs/" + jobId + "/rankings"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/recruiters/jobs/" + jobId + "/rankings")
+                        .header("Authorization", "Bearer " + cand1Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/recruiters/jobs/" + jobId + "/rankings")
+                        .header("Authorization", "Bearer " + rec2Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/recruiters/jobs/" + jobId + "/rankings/" + cand1.getId())
+                        .header("Authorization", "Bearer " + rec2Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/recruiters/jobs/" + jobId + "/rankings")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isForbidden());
+
+        // Admin ranking endpoints follow /api/admin/** convention (200 for ADMIN, 403 for RECRUITER/CANDIDATE)
+        mockMvc.perform(get("/api/admin/jobs/" + jobId + "/rankings")
+                        .header("Authorization", "Bearer " + cand1Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/admin/jobs/" + jobId + "/rankings")
+                        .header("Authorization", "Bearer " + rec1Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/admin/jobs/" + jobId + "/rankings")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content[0].candidateId").value(cand1.getId()));
+        mockMvc.perform(get("/api/admin/jobs/" + jobId + "/rankings/" + cand1.getId())
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.candidateRank").value(1));
+
+        // 5. Owning recruiter queries paginated rankings, filtering, sorting, and single candidate rank
+        // cand1: 3/4 skills = 75.0%, 3 years meets 2-4 years = 100.0% => (75*0.60 + 100*0.15)/0.75 = 80.0
+        mockMvc.perform(get("/api/recruiters/jobs/" + jobId + "/rankings")
+                        .header("Authorization", "Bearer " + rec1Token)
+                        .param("page", "0")
+                        .param("size", "10")
+                        .param("sortBy", "matchScore")
+                        .param("sortDir", "desc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content[0].candidateRank").value(1))
+                .andExpect(jsonPath("$.content[0].candidateId").value(cand1.getId()))
+                .andExpect(jsonPath("$.content[0].matchScore").value(80.0))
+                .andExpect(jsonPath("$.content[0].ruleBasedMatchScore").value(75.0))
+                .andExpect(jsonPath("$.content[0].experienceMatchScore").value(100.0))
+                .andExpect(jsonPath("$.content[0].matchedSkills.length()").value(3))
+                .andExpect(jsonPath("$.content[0].missingSkills[0]").value("Docker"))
+                .andExpect(jsonPath("$.content[0].applicationStatus").value("SHORTLISTED"))
+                .andExpect(jsonPath("$.content[1].candidateRank").value(2))
+                .andExpect(jsonPath("$.content[1].candidateId").value(cand2.getId()))
+                .andExpect(jsonPath("$.content[1].resumeDataValid").value(false))
+                .andExpect(jsonPath("$.content[1].matchScore").value(0.0));
+
+        // Filter by status & candidateId while preserving rank
+        mockMvc.perform(get("/api/recruiters/jobs/" + jobId + "/rankings")
+                        .header("Authorization", "Bearer " + rec1Token)
+                        .param("status", "APPLIED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].candidateId").value(cand2.getId()))
+                .andExpect(jsonPath("$.content[0].candidateRank").value(2));
+
+        mockMvc.perform(get("/api/recruiters/jobs/" + jobId + "/rankings/" + cand1.getId())
+                        .header("Authorization", "Bearer " + rec1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.candidateId").value(cand1.getId()))
+                .andExpect(jsonPath("$.candidateRank").value(1))
+                .andExpect(jsonPath("$.matchScore").value(80.0));
+    }
+
+    private void verifyRegisteredEmail(String email) throws Exception {
+        String otp = otpNotifier.getLastOtp(email);
+        mockMvc.perform(post("/api/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"otp\":\"%s\"}".formatted(email, otp)))
+                .andExpect(status().isOk());
     }
 
     private String extractToken(MvcResult result) throws Exception {

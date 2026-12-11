@@ -66,17 +66,36 @@ public class ResumeJobMatchingService {
         JobDescription jobDescription = jobDescriptionRepository.findById(jobId)
                 .orElseThrow(() -> new EntityNotFoundException("Job description not found with id: " + jobId));
 
+        return evaluateMatch(resume, jobDescription);
+    }
+
+    /**
+     * Evaluates deterministic skill matching directly against loaded {@link Resume} and {@link JobDescription} entities.
+     *
+     * @param resume         loaded {@link Resume} entity
+     * @param jobDescription loaded {@link JobDescription} entity
+     * @return a {@link ResumeJobMatchDTO} summarizing matched skills, missing skills, and match percentage
+     * @throws IllegalArgumentException if resume extracted text or job required skills are missing/empty
+     */
+    public ResumeJobMatchDTO evaluateMatch(Resume resume, JobDescription jobDescription) {
+        if (resume == null) {
+            throw new IllegalArgumentException("Resume must not be null for matching");
+        }
+        if (jobDescription == null) {
+            throw new IllegalArgumentException("Job description must not be null for matching");
+        }
+
         String normalizedResumeText = normalizeForComparison(resume.getExtractedText());
         if (normalizedResumeText.isEmpty()) {
             throw new IllegalArgumentException(
-                    "Resume with id " + resumeId + " does not contain extracted text for matching"
+                    "Resume with id " + resume.getId() + " does not contain extracted text for matching"
             );
         }
 
-        List<String> totalRequiredSkills = parseRequiredSkills(jobDescription.getRequiredSkills());
+        List<String> totalRequiredSkills = extractRequiredSkills(jobDescription);
         if (totalRequiredSkills.isEmpty()) {
             throw new IllegalArgumentException(
-                    "Job description with id " + jobId + " does not contain required skills for matching"
+                    "Job description with id " + jobDescription.getId() + " does not contain required skills for matching"
             );
         }
 
@@ -110,6 +129,17 @@ public class ResumeJobMatchingService {
                 matchPercentage,
                 matchExplanation
         );
+    }
+
+    /**
+     * Parses, trims, and deduplicates the required skills declared on a {@link JobDescription}
+     * while preserving readable casing.
+     */
+    public List<String> extractRequiredSkills(JobDescription jobDescription) {
+        if (jobDescription == null) {
+            return List.of();
+        }
+        return parseRequiredSkills(jobDescription.getRequiredSkills());
     }
 
     private List<String> parseRequiredSkills(String requiredSkills) {

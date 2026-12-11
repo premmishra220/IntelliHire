@@ -14,6 +14,7 @@ import com.intellihire.dto.AdminApplicationStatsDTO;
 import com.intellihire.dto.AdminDashboardDTO;
 import com.intellihire.dto.AdminDashboardStatsDTO;
 import com.intellihire.dto.AdminJobActivityDTO;
+import com.intellihire.dto.CandidateRankingDTO;
 import com.intellihire.dto.CandidateResponseDTO;
 import com.intellihire.dto.JobApplicationResponseDTO;
 import com.intellihire.dto.JobDescriptionResponseDTO;
@@ -28,6 +29,7 @@ import com.intellihire.entity.ApplicationStatus;
 import com.intellihire.entity.Role;
 import com.intellihire.exception.GlobalExceptionHandler;
 import com.intellihire.service.AdminService;
+import com.intellihire.service.CandidateRankingService;
 import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -45,12 +47,14 @@ import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 class AdminControllerTest {
 
     private AdminService adminService;
+    private CandidateRankingService candidateRankingService;
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         adminService = mock(AdminService.class);
-        AdminController controller = new AdminController(adminService);
+        candidateRankingService = mock(CandidateRankingService.class);
+        AdminController controller = new AdminController(adminService, candidateRankingService);
         LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
 
@@ -313,6 +317,31 @@ class AdminControllerTest {
                         .content("{\"active\":false}"))
                 .andExpect(status().isBadRequest());
         mockMvc.perform(get("/api/admin/jobs/999/activity")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void adminJobRankingEndpoints_return200() throws Exception {
+        CandidateRankingDTO dto = new CandidateRankingDTO(
+                1, 100L, 40L, "Prem Mishra", 70L, 20L, "Java Engineer",
+                90.0, 90.0, null, null, "3 years",
+                List.of("Java", "Spring Boot"), List.of(), List.of(),
+                ApplicationStatus.SHORTLISTED, LocalDateTime.now(), true,
+                "RULE_BASED", "Required skills match"
+        );
+        when(candidateRankingService.getAdminJobCandidateRankings(
+                eq(20L), eq(ApplicationStatus.SHORTLISTED), eq(null), eq(null), eq(false), any(Pageable.class)
+        )).thenReturn(new PagedResponseDTO<>(List.of(dto), 0, 10, 1, 1, true));
+        when(candidateRankingService.getAdminCandidateRankingForJob(20L, 40L, false)).thenReturn(dto);
+
+        mockMvc.perform(get("/api/admin/jobs/20/rankings")
+                        .param("status", "SHORTLISTED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].candidateId").value(40))
+                .andExpect(jsonPath("$.content[0].matchScore").value(90.0));
+
+        mockMvc.perform(get("/api/admin/jobs/20/rankings/40"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.candidateRank").value(1));
     }
 
     private Authentication adminAuth(String email) {
