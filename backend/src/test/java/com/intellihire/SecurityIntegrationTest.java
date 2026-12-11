@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.intellihire.entity.ApplicationStatus;
+import com.intellihire.entity.AssistantConversationMessage;
 import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.AuditLog;
 import com.intellihire.entity.Candidate;
@@ -27,6 +28,7 @@ import com.intellihire.entity.QuestionDifficulty;
 import com.intellihire.entity.Resume;
 import com.intellihire.entity.Role;
 import com.intellihire.entity.User;
+import com.intellihire.repository.AssistantConversationMessageRepository;
 import com.intellihire.repository.AuditLogRepository;
 import com.intellihire.repository.CandidateRepository;
 import com.intellihire.repository.DocumentEmbeddingRepository;
@@ -203,6 +205,9 @@ class SecurityIntegrationTest {
     @Autowired
     private VectorSimilarityService vectorSimilarityService;
 
+    @Autowired
+    private AssistantConversationMessageRepository assistantConversationMessageRepository;
+
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -255,6 +260,9 @@ class SecurityIntegrationTest {
                 recruiterRepository.delete(recruiter);
             });
             userRepository.findByEmailIgnoreCase(email).ifPresent(user -> {
+                assistantConversationMessageRepository.deleteAll(
+                        assistantConversationMessageRepository.findByUserId(user.getId())
+                );
                 passwordResetTokenRepository.deleteAll(passwordResetTokenRepository.findByUserIdAndUsedFalse(user.getId()));
                 passwordResetTokenRepository.findAll().stream()
                         .filter(token -> token.getUser().getId().equals(user.getId()))
@@ -2110,6 +2118,142 @@ class SecurityIntegrationTest {
                         .param("query", "Java")
                         .param("includeInactive", "true"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void ragAssistant_securityAuthorizationHealthValidationAndConversationIsolationIntegration() throws Exception {
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"RAG Cand\",\"email\":\"%s\",\"password\":\"Password123!\",\"role\":\"CANDIDATE\"}".formatted(CANDIDATE_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(CANDIDATE_EMAIL);
+        String candToken = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(CANDIDATE_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"RAG Rec 1\",\"email\":\"%s\",\"password\":\"Password123!\",\"role\":\"RECRUITER\"}".formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(RECRUITER_EMAIL);
+        String rec1Token = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"RAG Rec 2\",\"email\":\"%s\",\"password\":\"Password123!\",\"role\":\"RECRUITER\"}".formatted(RECRUITER_TWO_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(RECRUITER_TWO_EMAIL);
+        String rec2Token = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(RECRUITER_TWO_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        User adminUser = userRepository.save(new User("RAG Admin", ADMIN_EMAIL, passwordEncoder.encode("AdminPass123!"), Role.ADMIN));
+        String adminToken = jwtService.generateToken(adminUser);
+
+        mockMvc.perform(post("/api/recruiters/profile")
+                        .header("Authorization", "Bearer " + rec1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"companyName\":\"RagCorp\",\"companyLocation\":\"Pune\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/recruiters/profile")
+                        .header("Authorization", "Bearer " + rec2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"companyName\":\"RagOther\",\"companyLocation\":\"Mumbai\"}"))
+                .andExpect(status().isCreated());
+
+        MvcResult candRes = mockMvc.perform(post("/api/candidates/profile")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"location\":\"Pune\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long candId = objectMapper.readTree(candRes.getResponse().getContentAsString()).get("id").asLong();
+        Candidate cand = candidateRepository.findById(candId).orElseThrow();
+        Candidate otherCand = candidateRepository.save(new Candidate("RAG Other Cand", TEST_CAND_PROFILE_EMAIL, null, "Delhi", "1 yr", "Dev", "B.Tech"));
+        Resume otherResume = new Resume("RAG Other Cand", TEST_CAND_PROFILE_EMAIL, "other.pdf", "rag-other-" + System.nanoTime() + ".pdf", "application/pdf", 128L);
+        otherResume.setCandidate(otherCand);
+        otherResume = resumeRepository.save(otherResume);
+
+        MvcResult rec1JobRes = mockMvc.perform(post("/api/recruiters/jobs")
+                        .header("Authorization", "Bearer " + rec1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"jobTitle\":\"Rag Java Role\",\"jobDescription\":\"Spring Boot API\",\"requiredSkills\":\"Java\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long rec1JobId = objectMapper.readTree(rec1JobRes.getResponse().getContentAsString()).get("id").asLong();
+        mockMvc.perform(patch("/api/recruiters/jobs/" + rec1JobId + "/status")
+                        .header("Authorization", "Bearer " + rec1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"active\":false}"))
+                .andExpect(status().isOk());
+
+        // 1. Unauthenticated access -> 401
+        mockMvc.perform(get("/api/assistant/health")).andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/assistant/chat").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"Find Java\"}"))
+                .andExpect(status().isUnauthorized());
+
+        // 2. Health endpoint returns model & MySQL vector readiness
+        mockMvc.perform(get("/api/assistant/health")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"))
+                .andExpect(jsonPath("$.chatModel").value("llama3.2:3b"))
+                .andExpect(jsonPath("$.embeddingModel").value("nomic-embed-text"));
+
+        // 3. Input validation (blank question / bad topK -> 400)
+        mockMvc.perform(post("/api/assistant/chat")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"   \",\"topK\":5}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/assistant/chat")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"Summarize\",\"topK\":0}"))
+                .andExpect(status().isBadRequest());
+
+        // 4. Role & ownership enforcement before retrieval (403)
+        mockMvc.perform(post("/api/assistant/chat")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"Summarize\",\"resumeId\":%d,\"topK\":5}".formatted(otherResume.getId())))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/assistant/chat")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"Explain job\",\"jobId\":%d,\"topK\":5}".formatted(rec1JobId)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/assistant/chat")
+                        .header("Authorization", "Bearer " + rec2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"Summarize job\",\"jobId\":%d,\"topK\":5}".formatted(rec1JobId)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/assistant/search")
+                        .header("Authorization", "Bearer " + rec2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"query\":\"Java\",\"jobId\":%d,\"topK\":5}".formatted(rec1JobId)))
+                .andExpect(status().isForbidden());
+
+        // 5. Cross-user conversationId isolation in MySQL -> 403
+        User candUser = userRepository.findByEmailIgnoreCase(CANDIDATE_EMAIL).orElseThrow();
+        assistantConversationMessageRepository.save(
+                new AssistantConversationMessage("shared-conv-id", candUser.getId(), "USER", "My resume question")
+        );
+        mockMvc.perform(post("/api/assistant/chat")
+                        .header("Authorization", "Bearer " + rec1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"Follow up\",\"conversationId\":\"shared-conv-id\",\"topK\":5}"))
+                .andExpect(status().isForbidden());
+        assertThat(cand.getId()).isNotNull();
     }
 
     private void verifyRegisteredEmail(String email) throws Exception {

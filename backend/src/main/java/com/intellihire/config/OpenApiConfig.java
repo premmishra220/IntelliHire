@@ -53,6 +53,7 @@ public class OpenApiConfig {
                         new Tag().name("AI Interview Questions").description("Grounded Ollama (Llama 3.2) interview question generation for resumes and job postings with persistent rubric history."),
                         new Tag().name("Document Embeddings").description("Metadata-only synchronization and status endpoints for chunked resume/job embeddings. Raw vectors are never exposed via HTTP APIs."),
                         new Tag().name("Vector Similarity Search").description("Cosine similarity natural-language search over chunked MySQL binary document embeddings (nomic-embed-text). Raw vectors are never exposed."),
+                        new Tag().name("AI Recruitment Assistant (RAG)").description("Retrieval-Augmented Generation assistant answering recruitment questions from authorized resume/job embeddings via Ollama (Llama 3.2 & nomic-embed-text)."),
                         new Tag().name("Job Management").description("Job description creation, updates, deletion, and keyword/company search."),
                         new Tag().name("Resume Matching").description("Deterministic case-insensitive, word-boundary Java skill matching."),
                         new Tag().name("Semantic AI Matching").description("Evidence-grounded Ollama semantic compatibility scoring and gap analysis."),

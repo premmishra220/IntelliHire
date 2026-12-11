@@ -187,6 +187,99 @@ public class VectorSimilarityService {
         return paginateResults(rankedResults, effectivePageable);
     }
 
+    /**
+     * Retrieves and deduplicates the Top-K most relevant authorized document chunks for RAG context building,
+     * preserving source metadata, similarity scores, and chunk contents.
+     */
+    @Transactional(readOnly = true)
+    public List<RetrievedChunk> retrieveTopRelevantChunks(
+            String authenticatedEmail,
+            String query,
+            EmbeddingSourceType sourceType,
+            int topK,
+            double minSimilarity,
+            Long candidateIdFilter,
+            Long resumeIdFilter,
+            Long jobIdFilter,
+            boolean ownJobsOnly,
+            boolean includeInactive
+    ) {
+        validateSearchParameters(query, topK, minSimilarity, candidateIdFilter);
+        if (resumeIdFilter != null && resumeIdFilter <= 0) {
+            throw new IllegalArgumentException("Resume ID must be a positive number");
+        }
+        if (jobIdFilter != null && jobIdFilter <= 0) {
+            throw new IllegalArgumentException("Job ID must be a positive number");
+        }
+
+        User caller = getAuthenticatedUser(authenticatedEmail);
+        Recruiter callerRecruiter = enforceSearchPermissions(caller, sourceType, candidateIdFilter, ownJobsOnly, includeInactive);
+
+        float[] queryVector = embeddingService.embedQueryText(query);
+        double queryNorm = validateAndComputeNorm(queryVector, "Query vector");
+
+        List<DocumentEmbedding> authorizedChunks = loadAuthorizedChunks(
+                caller, callerRecruiter, sourceType, candidateIdFilter, ownJobsOnly, includeInactive
+        );
+        if (authorizedChunks.isEmpty()) {
+            return List.of();
+        }
+
+        String activeModelName = embeddingService.getEmbeddingModelName();
+        List<RetrievedChunk> scored = new ArrayList<>();
+
+        for (DocumentEmbedding chunk : authorizedChunks) {
+            if (!matchesDocumentFilter(chunk, resumeIdFilter, jobIdFilter)) {
+                continue;
+            }
+            Double similarity = computeChunkSimilarity(chunk, queryVector, queryNorm, activeModelName);
+            if (similarity == null || similarity < minSimilarity) {
+                continue;
+            }
+            String chunkText = chunk.getChunkText() == null ? "" : chunk.getChunkText().trim();
+            if (chunkText.isEmpty()) {
+                continue;
+            }
+            String title = chunk.getSourceTitle() != null && !chunk.getSourceTitle().isBlank()
+                    ? chunk.getSourceTitle()
+                    : (chunk.getSourceType() == EmbeddingSourceType.RESUME
+                            ? "Resume #" + chunk.getSourceId()
+                            : "Job #" + chunk.getSourceId());
+            LocalDateTime indexedAt = chunk.getUpdatedAt() != null ? chunk.getUpdatedAt() : chunk.getCreatedAt();
+            scored.add(new RetrievedChunk(
+                    chunk.getSourceType(),
+                    chunk.getSourceId(),
+                    chunk.getCandidateId(),
+                    title,
+                    chunk.getChunkIndex(),
+                    Math.max(chunk.getChunkTotal(), 1),
+                    similarity,
+                    chunkText,
+                    chunk.getContentHash(),
+                    chunk.getModelName(),
+                    indexedAt
+            ));
+        }
+
+        scored.sort(
+                Comparator.comparingDouble(RetrievedChunk::similarityScore).reversed()
+                        .thenComparing(c -> c.sourceType().name())
+                        .thenComparingLong(RetrievedChunk::sourceId)
+                        .thenComparingInt(RetrievedChunk::chunkIndex)
+        );
+
+        Map<ChunkDedupKey, RetrievedChunk> deduplicated = new LinkedHashMap<>();
+        for (RetrievedChunk item : scored) {
+            String normalizedText = item.chunkText().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+            ChunkDedupKey key = new ChunkDedupKey(item.sourceType(), item.sourceId(), normalizedText);
+            deduplicated.putIfAbsent(key, item);
+            if (deduplicated.size() >= topK) {
+                break;
+            }
+        }
+        return List.copyOf(deduplicated.values());
+    }
+
     private List<DocumentEmbedding> loadAuthorizedChunks(
             User caller,
             Recruiter callerRecruiter,
@@ -258,35 +351,10 @@ public class VectorSimilarityService {
         Map<SourceKey, DocumentMatchAccumulator> grouped = new LinkedHashMap<>();
 
         for (DocumentEmbedding chunk : chunks) {
-            if (chunk == null || chunk.getSourceType() == null || chunk.getSourceId() == null) {
+            Double similarity = computeChunkSimilarity(chunk, queryVector, queryNorm, activeModelName);
+            if (similarity == null) {
                 continue;
             }
-            if (chunk.getModelName() != null
-                    && !chunk.getModelName().isBlank()
-                    && !chunk.getModelName().equals(activeModelName)) {
-                log.debug(
-                        "Skipping embedding id={} generated with mismatched model '{}' (active '{}')",
-                        chunk.getId(), chunk.getModelName(), activeModelName
-                );
-                continue;
-            }
-
-            float[] storedVector = chunk.getEmbeddingVector();
-            if (storedVector == null || storedVector.length == 0) {
-                continue;
-            }
-            if (storedVector.length != queryVector.length) {
-                throw new IllegalArgumentException(
-                        "Stored embedding dimension (" + storedVector.length
-                                + ") does not match query embedding dimension (" + queryVector.length + ")"
-                );
-            }
-
-            double storedNorm = chunk.getVectorNorm() > 0.0 && Double.isFinite(chunk.getVectorNorm())
-                    ? validateFiniteVectorWithCachedNorm(storedVector, chunk.getVectorNorm())
-                    : validateAndComputeNorm(storedVector, "Stored vector");
-
-            double similarity = computeCosineFromValidatedVectors(queryVector, queryNorm, storedVector, storedNorm);
             SourceKey key = new SourceKey(chunk.getSourceType(), chunk.getSourceId());
             DocumentMatchAccumulator acc = grouped.computeIfAbsent(key, ignored -> new DocumentMatchAccumulator(chunk));
             acc.recordChunk(chunk, similarity, minSimilarity);
@@ -308,6 +376,58 @@ public class VectorSimilarityService {
             results.add(filtered.get(i).toDTO(i + 1));
         }
         return results;
+    }
+
+    private Double computeChunkSimilarity(
+            DocumentEmbedding chunk,
+            float[] queryVector,
+            double queryNorm,
+            String activeModelName
+    ) {
+        if (chunk == null || chunk.getSourceType() == null || chunk.getSourceId() == null) {
+            return null;
+        }
+        if (chunk.getModelName() != null
+                && !chunk.getModelName().isBlank()
+                && !chunk.getModelName().equals(activeModelName)) {
+            log.debug(
+                    "Skipping embedding id={} generated with mismatched model '{}' (active '{}')",
+                    chunk.getId(), chunk.getModelName(), activeModelName
+            );
+            return null;
+        }
+
+        float[] storedVector = chunk.getEmbeddingVector();
+        if (storedVector == null || storedVector.length == 0) {
+            return null;
+        }
+        if (storedVector.length != queryVector.length) {
+            throw new IllegalArgumentException(
+                    "Stored embedding dimension (" + storedVector.length
+                            + ") does not match query embedding dimension (" + queryVector.length + ")"
+            );
+        }
+
+        double storedNorm = chunk.getVectorNorm() > 0.0 && Double.isFinite(chunk.getVectorNorm())
+                ? validateFiniteVectorWithCachedNorm(storedVector, chunk.getVectorNorm())
+                : validateAndComputeNorm(storedVector, "Stored vector");
+
+        return computeCosineFromValidatedVectors(queryVector, queryNorm, storedVector, storedNorm);
+    }
+
+    private boolean matchesDocumentFilter(DocumentEmbedding chunk, Long resumeIdFilter, Long jobIdFilter) {
+        if (resumeIdFilter != null && chunk.getSourceType() == EmbeddingSourceType.RESUME
+                && !resumeIdFilter.equals(chunk.getSourceId())) {
+            return false;
+        }
+        if (resumeIdFilter != null && jobIdFilter == null && chunk.getSourceType() != EmbeddingSourceType.RESUME) {
+            return false;
+        }
+        if (jobIdFilter != null && chunk.getSourceType() == EmbeddingSourceType.JOB
+                && !jobIdFilter.equals(chunk.getSourceId())) {
+            return false;
+        }
+        return !(jobIdFilter != null && resumeIdFilter == null && chunk.getSourceType() != EmbeddingSourceType.JOB);
     }
 
     private Recruiter enforceSearchPermissions(
@@ -458,6 +578,27 @@ public class VectorSimilarityService {
     }
 
     private record SourceKey(EmbeddingSourceType sourceType, Long sourceId) {
+    }
+
+    private record ChunkDedupKey(EmbeddingSourceType sourceType, Long sourceId, String normalizedText) {
+    }
+
+    /**
+     * Retrieved authorized chunk metadata and text passed to RAG context assembly.
+     */
+    public record RetrievedChunk(
+            EmbeddingSourceType sourceType,
+            Long sourceId,
+            Long candidateId,
+            String title,
+            int chunkIndex,
+            int chunkTotal,
+            double similarityScore,
+            String chunkText,
+            String contentHash,
+            String modelName,
+            LocalDateTime indexedAt
+    ) {
     }
 
     private static final class DocumentMatchAccumulator {

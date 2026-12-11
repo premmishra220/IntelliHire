@@ -34,6 +34,7 @@ class OpenApiConfigTest {
                         "AI Interview Questions",
                         "Document Embeddings",
                         "Vector Similarity Search",
+                        "AI Recruitment Assistant (RAG)",
                         "Job Management",
                         "Resume Matching",
                         "Semantic AI Matching",

@@ -67,6 +67,8 @@ public interface DocumentEmbeddingRepository extends JpaRepository<DocumentEmbed
 
     boolean existsBySourceTypeAndSourceId(EmbeddingSourceType sourceType, Long sourceId);
 
+    long countBySourceType(EmbeddingSourceType sourceType);
+
     long countBySourceTypeAndSourceId(EmbeddingSourceType sourceType, Long sourceId);
 
     @Modifying

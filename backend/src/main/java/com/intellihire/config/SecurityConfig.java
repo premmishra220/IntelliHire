@@ -93,6 +93,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/interview/questions/**").hasAnyRole("ADMIN", "RECRUITER", "CANDIDATE")
                         .requestMatchers("/api/embeddings/**").hasAnyRole("ADMIN", "RECRUITER", "CANDIDATE")
                         .requestMatchers("/api/search/**").hasAnyRole("ADMIN", "RECRUITER", "CANDIDATE")
+                        .requestMatchers("/api/assistant/**").hasAnyRole("ADMIN", "RECRUITER", "CANDIDATE")
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
