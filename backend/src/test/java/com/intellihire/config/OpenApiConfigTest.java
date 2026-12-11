@@ -31,6 +31,7 @@ class OpenApiConfigTest {
                         "Authentication",
                         "Resume Management",
                         "AI Resume Analysis",
+                        "AI Interview Questions",
                         "Job Management",
                         "Resume Matching",
                         "Semantic AI Matching",

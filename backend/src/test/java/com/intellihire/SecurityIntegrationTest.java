@@ -15,14 +15,20 @@ import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.AuditLog;
 import com.intellihire.entity.Candidate;
 import com.intellihire.entity.EmailOtpToken;
+import com.intellihire.entity.InterviewGenerationSource;
+import com.intellihire.entity.InterviewQuestion;
+import com.intellihire.entity.InterviewQuestionSet;
 import com.intellihire.entity.JobApplication;
 import com.intellihire.entity.JobDescription;
+import com.intellihire.entity.QuestionCategory;
+import com.intellihire.entity.QuestionDifficulty;
 import com.intellihire.entity.Resume;
 import com.intellihire.entity.Role;
 import com.intellihire.entity.User;
 import com.intellihire.repository.AuditLogRepository;
 import com.intellihire.repository.CandidateRepository;
 import com.intellihire.repository.EmailOtpTokenRepository;
+import com.intellihire.repository.InterviewQuestionSetRepository;
 import com.intellihire.repository.JobApplicationRepository;
 import com.intellihire.repository.JobDescriptionRepository;
 import com.intellihire.repository.PasswordResetTokenRepository;
@@ -37,6 +43,7 @@ import com.intellihire.service.PasswordResetNotifier;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.AfterEach;
@@ -183,6 +190,9 @@ class SecurityIntegrationTest {
     @Autowired
     private AuditLogRepository auditLogRepository;
 
+    @Autowired
+    private InterviewQuestionSetRepository interviewQuestionSetRepository;
+
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -202,9 +212,15 @@ class SecurityIntegrationTest {
 
     private void cleanupTestUsers() {
         for (String email : new String[]{CANDIDATE_EMAIL, TEST_CAND_PROFILE_EMAIL, RECRUITER_EMAIL, RECRUITER_TWO_EMAIL, ADMIN_EMAIL}) {
+            userRepository.findByEmailIgnoreCase(email).ifPresent(user ->
+                    interviewQuestionSetRepository.deleteAll(interviewQuestionSetRepository.findByUserId(user.getId()))
+            );
             candidateRepository.findByEmailIgnoreCase(email).ifPresent(candidate -> {
                 jobApplicationRepository.findByCandidateId(candidate.getId()).forEach(jobApplicationRepository::delete);
-                resumeRepository.findByCandidateId(candidate.getId()).forEach(resumeRepository::delete);
+                resumeRepository.findByCandidateId(candidate.getId()).forEach(resume -> {
+                    interviewQuestionSetRepository.deleteAll(interviewQuestionSetRepository.findByResumeId(resume.getId()));
+                    resumeRepository.delete(resume);
+                });
                 candidateRepository.delete(candidate);
             });
             recruiterRepository.findByUserEmailIgnoreCase(email).ifPresent(recruiter -> {
@@ -212,7 +228,10 @@ class SecurityIntegrationTest {
                         .forEach(jobApplicationRepository::delete);
                 jobDescriptionRepository.findAll().stream()
                         .filter(job -> job.getRecruiter() != null && job.getRecruiter().getId().equals(recruiter.getId()))
-                        .forEach(jobDescriptionRepository::delete);
+                        .forEach(job -> {
+                            interviewQuestionSetRepository.deleteAll(interviewQuestionSetRepository.findByJobDescriptionId(job.getId()));
+                            jobDescriptionRepository.delete(job);
+                        });
                 recruiterRepository.delete(recruiter);
             });
             userRepository.findByEmailIgnoreCase(email).ifPresent(user -> {
@@ -1579,6 +1598,235 @@ class SecurityIntegrationTest {
                 .andExpect(jsonPath("$.candidateId").value(cand1.getId()))
                 .andExpect(jsonPath("$.candidateRank").value(1))
                 .andExpect(jsonPath("$.matchScore").value(80.0));
+    }
+
+    @Test
+    void interviewQuestions_securityOwnershipPersistenceAndValidationIntegration() throws Exception {
+        // 1. Register Candidate 1, Recruiter 1, Recruiter 2, and create Admin
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "fullName": "Interview Cand",
+                                  "email": "%s",
+                                  "password": "Password123!",
+                                  "role": "CANDIDATE"
+                                }
+                                """.formatted(CANDIDATE_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(CANDIDATE_EMAIL);
+        String candToken = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(CANDIDATE_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "fullName": "Interview Rec 1",
+                                  "email": "%s",
+                                  "password": "Password123!",
+                                  "role": "RECRUITER"
+                                }
+                                """.formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(RECRUITER_EMAIL);
+        String rec1Token = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "fullName": "Interview Rec 2",
+                                  "email": "%s",
+                                  "password": "Password123!",
+                                  "role": "RECRUITER"
+                                }
+                                """.formatted(RECRUITER_TWO_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(RECRUITER_TWO_EMAIL);
+        String rec2Token = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(RECRUITER_TWO_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        User adminUser = userRepository.save(new User("Interview Admin", ADMIN_EMAIL, passwordEncoder.encode("AdminPass123!"), Role.ADMIN));
+        String adminToken = jwtService.generateToken(adminUser);
+
+        mockMvc.perform(post("/api/recruiters/profile")
+                        .header("Authorization", "Bearer " + rec1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"companyName\":\"IQ Corp\",\"companyLocation\":\"Pune\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/recruiters/profile")
+                        .header("Authorization", "Bearer " + rec2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"companyName\":\"Other Corp\",\"companyLocation\":\"Mumbai\"}"))
+                .andExpect(status().isCreated());
+
+        MvcResult candProfileRes = mockMvc.perform(post("/api/candidates/profile")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"location\":\"Pune\",\"experience\":\"2 years\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long candId = objectMapper.readTree(candProfileRes.getResponse().getContentAsString()).get("id").asLong();
+        Candidate cand1 = candidateRepository.findById(candId).orElseThrow();
+
+        Resume ownEmptyResume = new Resume("Interview Cand", CANDIDATE_EMAIL, "empty.pdf", "iq-empty-" + System.nanoTime() + ".pdf", "application/pdf", 100L);
+        ownEmptyResume.setCandidate(cand1);
+        ownEmptyResume.setExtractedText("   ");
+        ownEmptyResume = resumeRepository.save(ownEmptyResume);
+
+        Candidate otherCandidate = candidateRepository.save(new Candidate("Other Cand", TEST_CAND_PROFILE_EMAIL, null, "Delhi", "1 year", "Dev", "B.Tech"));
+        Resume otherResume = new Resume("Other Cand", TEST_CAND_PROFILE_EMAIL, "other.pdf", "iq-other-" + System.nanoTime() + ".pdf", "application/pdf", 100L);
+        otherResume.setCandidate(otherCandidate);
+        otherResume.setExtractedText("Java and Spring Boot developer");
+        otherResume = resumeRepository.save(otherResume);
+
+        MvcResult jobRes = mockMvc.perform(post("/api/recruiters/jobs")
+                        .header("Authorization", "Bearer " + rec1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "jobTitle": "Backend Engineer",
+                                  "jobDescription": "Java, Spring Boot, and MySQL.",
+                                  "requiredSkills": "Java, Spring Boot, MySQL"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long rec1JobId = objectMapper.readTree(jobRes.getResponse().getContentAsString()).get("id").asLong();
+        JobDescription rec1Job = jobDescriptionRepository.findById(rec1JobId).orElseThrow();
+
+        // 2. Unauthenticated -> 401 and empty history -> 200
+        mockMvc.perform(get("/api/interview/questions")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/interview/questions").header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+
+        // 3. Input validation failures before AI invocation (400 / 404)
+        mockMvc.perform(post("/api/interview/questions/generate")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"resumeId\":%d,\"questionCount\":5,\"difficulty\":\"GODLIKE\"}".formatted(ownEmptyResume.getId())))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/interview/questions/generate")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"resumeId\":%d,\"questionCount\":0}".formatted(ownEmptyResume.getId())))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/interview/questions/generate/resume/" + ownEmptyResume.getId())
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/interview/questions/generate/resume/999999")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/interview/questions/generate/job/999999")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNotFound());
+
+        // 4. Role & ownership enforcement (403)
+        // Candidate accessing job endpoint or another candidate's resume
+        mockMvc.perform(post("/api/interview/questions/generate/job/" + rec1JobId)
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/interview/questions/generate")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"jobId\":%d,\"questionCount\":3}".formatted(rec1JobId)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/interview/questions/generate/resume/" + otherResume.getId())
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isForbidden());
+        // Recruiter accessing another recruiter's job or pure resume generation without own job
+        mockMvc.perform(post("/api/interview/questions/generate/job/" + rec1JobId)
+                        .header("Authorization", "Bearer " + rec2Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/interview/questions/generate/resume/" + otherResume.getId())
+                        .header("Authorization", "Bearer " + rec1Token))
+                .andExpect(status().isForbidden());
+
+        // 5. Persist real question sets in MySQL and verify role-scoped GET /{id} and GET / history access
+        User candUser = userRepository.findByEmailIgnoreCase(CANDIDATE_EMAIL).orElseThrow();
+        User rec1User = userRepository.findByEmailIgnoreCase(RECRUITER_EMAIL).orElseThrow();
+
+        InterviewQuestionSet candSet = new InterviewQuestionSet(
+                candUser, InterviewGenerationSource.RESUME, ownEmptyResume, null,
+                QuestionDifficulty.MEDIUM, 1, 1, "Resume-Based Interview Prep"
+        );
+        candSet.addQuestion(new InterviewQuestion(
+                1,
+                "Describe how you structured Spring Boot controllers cleanly.",
+                QuestionCategory.TECHNICAL,
+                QuestionDifficulty.MEDIUM,
+                "Spring Boot",
+                "Grounded in candidate's Spring Boot experience.",
+                List.of("Constructor injection", "Clear separation between controller and service"),
+                List.of("Clarity of architectural explanation")
+        ));
+        candSet = interviewQuestionSetRepository.save(candSet);
+
+        InterviewQuestionSet recJobSet = new InterviewQuestionSet(
+                rec1User, InterviewGenerationSource.JOB, null, rec1Job,
+                QuestionDifficulty.HARD, 1, 1, "Backend Engineer"
+        );
+        recJobSet.addQuestion(new InterviewQuestion(
+                1,
+                "How would you tune MySQL connection pooling and indexing for high load?",
+                QuestionCategory.PROBLEM_SOLVING,
+                QuestionDifficulty.HARD,
+                "MySQL",
+                "Required by the Backend Engineer posting.",
+                List.of("HikariCP pool sizing", "Composite index selectivity"),
+                List.of("Quantitative bottleneck analysis")
+        ));
+        recJobSet = interviewQuestionSetRepository.save(recJobSet);
+
+        // Candidate accesses own resume set (200), blocked from recruiter job set (403)
+        mockMvc.perform(get("/api/interview/questions/" + candSet.getId())
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.questions[0].category").value("Technical"));
+        mockMvc.perform(get("/api/interview/questions/" + recJobSet.getId())
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/interview/questions")
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(candSet.getId()));
+
+        // Owning recruiter accesses job set (200), blocked from candidate set (403); other recruiter blocked from job set (403)
+        mockMvc.perform(get("/api/interview/questions/" + recJobSet.getId())
+                        .header("Authorization", "Bearer " + rec1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.questions[0].difficulty").value("HARD"));
+        mockMvc.perform(get("/api/interview/questions/" + candSet.getId())
+                        .header("Authorization", "Bearer " + rec1Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/interview/questions/" + recJobSet.getId())
+                        .header("Authorization", "Bearer " + rec2Token))
+                .andExpect(status().isForbidden());
+
+        // Admin views both sets following existing platform convention
+        mockMvc.perform(get("/api/interview/questions/" + candSet.getId())
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/interview/questions/" + recJobSet.getId())
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/interview/questions")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(org.hamcrest.Matchers.greaterThanOrEqualTo(2)));
     }
 
     private void verifyRegisteredEmail(String email) throws Exception {
