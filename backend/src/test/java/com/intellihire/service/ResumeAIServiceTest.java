@@ -17,12 +17,17 @@ import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.converter.BeanOutputConverter;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 class ResumeAIServiceTest {
 
@@ -432,5 +437,28 @@ class ResumeAIServiceTest {
         assertThatThrownBy(() -> resumeAIService.analyzeResume(4L))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Ollama AI");
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void analyzeResume_blocksCandidateAccessingAnotherCandidatesResume() {
+        Resume otherResume = new Resume("Owner", "owner@example.com", "r.pdf", "u.pdf", "application/pdf", 100L);
+        otherResume.setId(55L);
+        otherResume.setExtractedText("Java Spring Boot");
+        when(resumeRepository.findById(55L)).thenReturn(Optional.of(otherResume));
+
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "intruder@example.com", null, List.of(new SimpleGrantedAuthority("ROLE_CANDIDATE"))
+        ));
+
+        assertThatThrownBy(() -> resumeAIService.analyzeResume(55L))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessageContaining("permission");
+
+        verifyNoInteractions(chatClient);
     }
 }

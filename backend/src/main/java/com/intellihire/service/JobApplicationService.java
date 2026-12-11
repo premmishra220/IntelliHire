@@ -158,6 +158,14 @@ public class JobApplicationService {
                     "Resume with id " + resumeId + " belongs to another candidate (id: " + resumeOwner.getId() + ")"
             );
         }
+        if (resumeOwner == null) {
+            String candidateCallerEmail = getAuthenticatedCandidateEmailIfNotPrivileged();
+            if (candidateCallerEmail != null
+                    && resume.getEmail() != null
+                    && !resume.getEmail().equalsIgnoreCase(candidateCallerEmail)) {
+                throw new AccessDeniedException("You do not have permission to use another candidate's resume");
+            }
+        }
 
         if (jobApplicationRepository.existsByCandidateIdAndJobDescriptionId(candidateId, jobId)) {
             throw new IllegalArgumentException(

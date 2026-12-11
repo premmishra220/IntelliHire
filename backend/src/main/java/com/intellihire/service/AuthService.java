@@ -360,6 +360,9 @@ public class AuthService {
         }
 
         User user = resetToken.getUser();
+        if (!user.isEnabled()) {
+            throw new IllegalArgumentException("User account is disabled and cannot reset password");
+        }
         user.setPassword(passwordEncoder.encode(newPassword));
         userRepository.save(user);
 

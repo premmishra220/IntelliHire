@@ -253,6 +253,7 @@ public class CandidateService {
                             + currentOwner.getId() + ")"
             );
         }
+        enforceUnlinkedResumeOwnershipIfCandidateRole(resume);
 
         resume.setCandidate(candidate);
         resumeRepository.save(resume);
@@ -416,6 +417,26 @@ public class CandidateService {
         }
         if (candidate.getUser() == null || !candidate.getUser().getEmail().equalsIgnoreCase(authentication.getName())) {
             throw new AccessDeniedException("You do not have permission to access another candidate's profile");
+        }
+    }
+
+    private void enforceUnlinkedResumeOwnershipIfCandidateRole(Resume resume) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return;
+        }
+        boolean isPrivileged = authentication.getAuthorities().stream()
+                .anyMatch(auth -> "ROLE_ADMIN".equals(auth.getAuthority()) || "ROLE_RECRUITER".equals(auth.getAuthority()));
+        if (isPrivileged) {
+            return;
+        }
+        boolean isCandidate = authentication.getAuthorities().stream()
+                .anyMatch(auth -> "ROLE_CANDIDATE".equals(auth.getAuthority()));
+        if (!isCandidate) {
+            return;
+        }
+        if (resume.getEmail() != null && !resume.getEmail().equalsIgnoreCase(authentication.getName())) {
+            throw new AccessDeniedException("You do not have permission to link another candidate's resume");
         }
     }
 }

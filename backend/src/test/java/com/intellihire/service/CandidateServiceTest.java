@@ -275,6 +275,27 @@ class CandidateServiceTest {
                 .isInstanceOf(AccessDeniedException.class);
     }
 
+    @Test
+    void candidateRole_cannotLinkUnlinkedResumeBelongingToAnotherEmail() {
+        User ownerUser = new User("Intruder", "intruder@example.com", "hash", Role.CANDIDATE);
+        Candidate callerCandidate = sampleCandidate(2L, "Intruder", "intruder@example.com");
+        callerCandidate.setUser(ownerUser);
+
+        Resume victimUnlinkedResume = sampleResume(88L, "victim.pdf", "Java", null);
+        victimUnlinkedResume.setEmail("victim@example.com");
+
+        when(candidateRepository.findById(2L)).thenReturn(Optional.of(callerCandidate));
+        when(resumeRepository.findById(88L)).thenReturn(Optional.of(victimUnlinkedResume));
+
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "intruder@example.com", null, List.of(new SimpleGrantedAuthority("ROLE_CANDIDATE"))
+        ));
+
+        assertThatThrownBy(() -> candidateService.linkResumeToCandidate(2L, 88L))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessageContaining("permission");
+    }
+
     private Candidate sampleCandidate(Long id, String fullName, String email) {
         Candidate candidate = new Candidate(
                 fullName,

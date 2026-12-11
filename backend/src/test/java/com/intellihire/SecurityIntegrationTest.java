@@ -2256,6 +2256,87 @@ class SecurityIntegrationTest {
         assertThat(cand.getId()).isNotNull();
     }
 
+    @Test
+    void auditFixes_enforceCorsInactiveJobAndCrossCandidateIdorGuards() throws Exception {
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Cand Audit\",\"email\":\"%s\",\"password\":\"StrongPass123!\",\"role\":\"CANDIDATE\"}".formatted(CANDIDATE_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(CANDIDATE_EMAIL);
+        String candToken = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"StrongPass123!\"}".formatted(CANDIDATE_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Rec Audit\",\"email\":\"%s\",\"password\":\"StrongPass123!\",\"role\":\"RECRUITER\"}".formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(RECRUITER_EMAIL);
+        String recToken = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"StrongPass123!\"}".formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        // 1. CORS preflight allows configured origin and rejects untrusted origin
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options("/api/auth/login")
+                        .header("Origin", "http://localhost:5173")
+                        .header("Access-Control-Request-Method", "POST"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Access-Control-Allow-Origin", "http://localhost:5173"));
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options("/api/auth/login")
+                        .header("Origin", "https://evil.example.com")
+                        .header("Access-Control-Request-Method", "POST"))
+                .andExpect(status().isForbidden());
+
+        // 2. Victim unlinked resume stored with different email
+        Resume victimResume = new Resume("Victim Audit", TEST_CAND_PROFILE_EMAIL, "v.pdf", "audit-v-" + System.nanoTime() + ".pdf", "application/pdf", 512L);
+        victimResume.setExtractedText("Java Spring Boot AWS");
+        victimResume = resumeRepository.save(victimResume);
+
+        // Cross-candidate AI resume analysis IDOR must return 403
+        mockMvc.perform(post("/api/resumes/{id}/analyze", victimResume.getId())
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isForbidden());
+
+        // Cross-candidate unlinked resume link IDOR must return 403
+        String callerCandResp = mockMvc.perform(post("/api/candidates/profile")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"location\":\"Pune\",\"experience\":\"1y\"}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        long callerCandId = objectMapper.readTree(callerCandResp).get("id").asLong();
+
+        mockMvc.perform(post("/api/candidates/{candidateId}/resumes/{resumeId}", callerCandId, victimResume.getId())
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isForbidden());
+
+        // 3. Cross-candidate unlinked resume in job application must return 403
+        mockMvc.perform(post("/api/recruiters/profile")
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"companyName\":\"Audit Corp\",\"companyLocation\":\"Pune\"}"))
+                .andExpect(status().isCreated());
+        String jobResp = mockMvc.perform(post("/api/recruiters/jobs")
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"jobTitle\":\"Audit Java Role\",\"jobDescription\":\"Java APIs\",\"requiredSkills\":\"Java\"}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        long jobId = objectMapper.readTree(jobResp).get("id").asLong();
+
+        mockMvc.perform(post("/api/applications")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"candidateId\":%d,\"jobId\":%d,\"resumeId\":%d}".formatted(callerCandId, jobId, victimResume.getId())))
+                .andExpect(status().isForbidden());
+    }
+
     private void verifyRegisteredEmail(String email) throws Exception {
         String otp = otpNotifier.getLastOtp(email);
         mockMvc.perform(post("/api/auth/verify-email")

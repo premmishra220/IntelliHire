@@ -10,6 +10,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.ollama.api.OllamaChatOptions;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -107,6 +110,7 @@ public class ResumeAIService {
 
         Resume resume = resumeRepository.findById(resumeId)
                 .orElseThrow(() -> new EntityNotFoundException("Resume not found with id: " + resumeId));
+        enforceResumeOwnershipIfCandidateRole(resume);
 
         String extractedText = resume.getExtractedText();
         if (extractedText == null || extractedText.isBlank()) {
@@ -161,6 +165,32 @@ public class ResumeAIService {
             }
             log.error("Ollama AI analysis failed for resume id {}: {}", resumeId, ex.getMessage(), ex);
             throw new IllegalStateException("Failed to analyze resume with Ollama AI: " + ex.getMessage(), ex);
+        }
+    }
+
+    private void enforceResumeOwnershipIfCandidateRole(Resume resume) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return;
+        }
+        boolean isPrivileged = authentication.getAuthorities().stream()
+                .anyMatch(auth -> "ROLE_ADMIN".equals(auth.getAuthority()) || "ROLE_RECRUITER".equals(auth.getAuthority()));
+        if (isPrivileged) {
+            return;
+        }
+        boolean isCandidate = authentication.getAuthorities().stream()
+                .anyMatch(auth -> "ROLE_CANDIDATE".equals(auth.getAuthority()));
+        if (!isCandidate) {
+            return;
+        }
+        String callerEmail = authentication.getName();
+        boolean ownsByCandidateUser = resume.getCandidate() != null
+                && resume.getCandidate().getUser() != null
+                && resume.getCandidate().getUser().getEmail() != null
+                && resume.getCandidate().getUser().getEmail().equalsIgnoreCase(callerEmail);
+        boolean ownsByEmail = resume.getEmail() != null && resume.getEmail().equalsIgnoreCase(callerEmail);
+        if (!ownsByCandidateUser && !ownsByEmail) {
+            throw new AccessDeniedException("You do not have permission to analyze another candidate's resume");
         }
     }
 

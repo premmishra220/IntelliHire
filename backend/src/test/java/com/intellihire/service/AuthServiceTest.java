@@ -304,4 +304,21 @@ class AuthServiceTest {
         verify(emailOtpService).verifyEmail(verifyReq);
         verify(emailOtpService).resendOtp(resendReq);
     }
+
+    @Test
+    void resetPassword_rejectsDisabledAccount() {
+        User disabledUser = new User("Prem Mishra", "prem@example.com", "oldHash", Role.CANDIDATE);
+        disabledUser.setId(25L);
+        disabledUser.setEnabled(false);
+
+        String rawToken = "disabled-account-token";
+        String hashedToken = jwtService.hashToken(rawToken);
+        PasswordResetToken resetToken = new PasswordResetToken(hashedToken, disabledUser, LocalDateTime.now().plusMinutes(10));
+        when(passwordResetTokenRepository.findByTokenHash(hashedToken)).thenReturn(Optional.of(resetToken));
+
+        assertThatThrownBy(() -> authService.resetPassword(new ResetPasswordRequestDTO(rawToken, "NewPass123!")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("disabled");
+        verify(userRepository, never()).save(any());
+    }
 }

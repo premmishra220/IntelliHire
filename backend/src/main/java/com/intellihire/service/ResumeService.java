@@ -409,12 +409,14 @@ public class ResumeService {
                         savedResume.getOriginalFileName(),
                         savedResume.getStoredFileName()
                 );
-                System.out.println("=== Extracted Resume Text (" + savedResume.getOriginalFileName()
-                        + ") ===\n[No readable text found]");
                 return null;
             }
-            System.out.println("=== Extracted Resume Text (" + savedResume.getOriginalFileName()
-                    + ") ===\n" + extractedText + "\n=== End of Extracted Resume Text ===");
+            log.debug(
+                    "Extracted {} characters from resume '{}' (stored as '{}')",
+                    extractedText.length(),
+                    savedResume.getOriginalFileName(),
+                    savedResume.getStoredFileName()
+            );
             return extractedText;
         } catch (RuntimeException ex) {
             log.warn(
