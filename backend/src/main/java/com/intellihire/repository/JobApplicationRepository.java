@@ -26,6 +26,8 @@ public interface JobApplicationRepository extends JpaRepository<JobApplication, 
      */
     boolean existsByCandidateIdAndJobDescriptionId(Long candidateId, Long jobDescriptionId);
 
+    boolean existsByResumeId(Long resumeId);
+
     @Override
     @EntityGraph(attributePaths = {"candidate", "jobDescription", "jobDescription.recruiter", "jobDescription.recruiter.user", "resume"})
     List<JobApplication> findAll();

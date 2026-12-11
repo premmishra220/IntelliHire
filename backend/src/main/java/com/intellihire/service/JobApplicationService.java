@@ -4,6 +4,7 @@ import com.intellihire.dto.ApplicationStatusUpdateDTO;
 import com.intellihire.dto.JobApplicationRequestDTO;
 import com.intellihire.dto.JobApplicationResponseDTO;
 import com.intellihire.entity.ApplicationStatus;
+import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.Candidate;
 import com.intellihire.entity.JobApplication;
 import com.intellihire.entity.JobDescription;
@@ -41,6 +42,7 @@ public class JobApplicationService {
     private final JobDescriptionRepository jobDescriptionRepository;
     private final ResumeRepository resumeRepository;
     private final EmailService emailService;
+    private final AuditService auditService;
 
     private static Map<ApplicationStatus, Set<ApplicationStatus>> buildAllowedStatusTransitions() {
         Map<ApplicationStatus, Set<ApplicationStatus>> transitions = new EnumMap<>(ApplicationStatus.class);
@@ -82,14 +84,11 @@ public class JobApplicationService {
                 candidateRepository,
                 jobDescriptionRepository,
                 resumeRepository,
+                null,
                 null
         );
     }
 
-    /**
-     * Constructs a {@code JobApplicationService} with all required repositories and email notification service.
-     */
-    @Autowired
     public JobApplicationService(
             JobApplicationRepository jobApplicationRepository,
             CandidateRepository candidateRepository,
@@ -97,11 +96,34 @@ public class JobApplicationService {
             ResumeRepository resumeRepository,
             EmailService emailService
     ) {
+        this(
+                jobApplicationRepository,
+                candidateRepository,
+                jobDescriptionRepository,
+                resumeRepository,
+                emailService,
+                null
+        );
+    }
+
+    /**
+     * Constructs a {@code JobApplicationService} with all required repositories, email, and audit services.
+     */
+    @Autowired
+    public JobApplicationService(
+            JobApplicationRepository jobApplicationRepository,
+            CandidateRepository candidateRepository,
+            JobDescriptionRepository jobDescriptionRepository,
+            ResumeRepository resumeRepository,
+            EmailService emailService,
+            AuditService auditService
+    ) {
         this.jobApplicationRepository = jobApplicationRepository;
         this.candidateRepository = candidateRepository;
         this.jobDescriptionRepository = jobDescriptionRepository;
         this.resumeRepository = resumeRepository;
         this.emailService = emailService;
+        this.auditService = auditService;
     }
 
     /**
@@ -151,6 +173,14 @@ public class JobApplicationService {
         );
         JobApplication saved = jobApplicationRepository.save(application);
         notifyApplicationCreated(saved, candidate, jobDescription, resume);
+        if (auditService != null) {
+            auditService.record(
+                    AuditAction.APPLICATION_SUBMITTED,
+                    "JobApplication",
+                    saved.getId(),
+                    "Submitted application for job id " + jobId + " (candidate id " + candidateId + ")"
+            );
+        }
         return toResponseDTO(saved);
     }
 
@@ -251,20 +281,30 @@ public class JobApplicationService {
 
         application.setStatus(nextStatus);
         JobApplication saved = jobApplicationRepository.save(application);
-        if (emailService != null && currentStatus != nextStatus) {
-            Candidate candidate = saved.getCandidate();
-            JobDescription job = saved.getJobDescription();
-            String candidateEmail = resolveCandidateEmail(candidate);
-            if (candidate != null && job != null && candidateEmail != null) {
-                emailService.sendApplicationStatusUpdate(
-                        candidateEmail,
-                        candidate.getFullName(),
+        if (currentStatus != nextStatus) {
+            if (auditService != null) {
+                auditService.record(
+                        AuditAction.APPLICATION_STATUS_CHANGED,
+                        "JobApplication",
                         saved.getId(),
-                        job.getJobTitle(),
-                        resolveCompanyName(job),
-                        currentStatus,
-                        nextStatus
+                        "Application status changed from " + currentStatus + " to " + nextStatus
                 );
+            }
+            if (emailService != null) {
+                Candidate candidate = saved.getCandidate();
+                JobDescription job = saved.getJobDescription();
+                String candidateEmail = resolveCandidateEmail(candidate);
+                if (candidate != null && job != null && candidateEmail != null) {
+                    emailService.sendApplicationStatusUpdate(
+                            candidateEmail,
+                            candidate.getFullName(),
+                            saved.getId(),
+                            job.getJobTitle(),
+                            resolveCompanyName(job),
+                            currentStatus,
+                            nextStatus
+                    );
+                }
             }
         }
         return toResponseDTO(saved);
@@ -347,6 +387,14 @@ public class JobApplicationService {
     public void deleteApplication(Long id) {
         JobApplication application = getApplicationEntity(id);
         jobApplicationRepository.delete(application);
+        if (auditService != null) {
+            auditService.record(
+                    AuditAction.APPLICATION_DELETED,
+                    "JobApplication",
+                    id,
+                    "Deleted job application id " + id
+            );
+        }
     }
 
     private JobApplication getApplicationEntity(Long id) {

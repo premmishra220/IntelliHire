@@ -58,7 +58,8 @@ public class OpenApiConfig {
                         new Tag().name("Candidate Dashboard").description("Authenticated candidate self-service profile, applications, resumes, and stats."),
                         new Tag().name("Recruiter Management").description("Authenticated recruiter company profile and recruiter-scoped data."),
                         new Tag().name("Recruiter Dashboard").description("Recruiter job lifecycle management, applicant review, and recruitment statistics."),
-                        new Tag().name("Admin Management").description("Administrator platform analytics, user governance, job monitoring, and oversight.")
+                        new Tag().name("Admin Management").description("Administrator platform analytics, user governance, job monitoring, and oversight."),
+                        new Tag().name("Audit Trail").description("Immutable platform activity and security audit logs restricted to ADMIN role.")
                 ));
     }
 }

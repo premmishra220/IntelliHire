@@ -3,15 +3,19 @@ package com.intellihire.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.Candidate;
 import com.intellihire.entity.Resume;
 import com.intellihire.repository.CandidateRepository;
+import com.intellihire.repository.JobApplicationRepository;
 import com.intellihire.repository.ResumeRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.io.ByteArrayOutputStream;
@@ -259,6 +263,40 @@ class ResumeServiceTest {
         assertThatThrownBy(() -> linkingService.uploadResume(file, null, null, 99L))
                 .isInstanceOf(EntityNotFoundException.class)
                 .hasMessageContaining("99");
+    }
+
+    @Test
+    void deleteResume_deletesFileAndAuditsOrRejectsIfReferencedByApplications() throws Exception {
+        CandidateRepository candidateRepository = mock(CandidateRepository.class);
+        JobApplicationRepository jobApplicationRepository = mock(JobApplicationRepository.class);
+        AuditService auditService = mock(AuditService.class);
+        ResumeService fullService = new ResumeService(
+                resumeRepository,
+                resumeParserService,
+                candidateRepository,
+                jobApplicationRepository,
+                auditService,
+                tempStorageDir.toString()
+        );
+
+        Path storedFile = Files.writeString(tempStorageDir.resolve("stored-delete.pdf"), "pdf");
+        Resume resume = new Resume("Prem Mishra", "prem@example.com", "cv.pdf", "stored-delete.pdf", "application/pdf", 3L);
+        resume.setId(44L);
+
+        when(resumeRepository.findById(44L)).thenReturn(Optional.of(resume));
+        when(jobApplicationRepository.existsByResumeId(44L)).thenReturn(true);
+
+        assertThatThrownBy(() -> fullService.deleteResume(44L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("existing job applications");
+        verify(resumeRepository, never()).delete(any(Resume.class));
+
+        when(jobApplicationRepository.existsByResumeId(44L)).thenReturn(false);
+        fullService.deleteResume(44L);
+
+        verify(resumeRepository).delete(resume);
+        assertThat(Files.exists(storedFile)).isFalse();
+        verify(auditService).record(eq(AuditAction.RESUME_DELETED), eq("Resume"), eq(44L), any(String.class));
     }
 
     private byte[] createSamplePdf(String text) throws Exception {

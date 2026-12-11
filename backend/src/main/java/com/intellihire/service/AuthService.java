@@ -9,6 +9,7 @@ import com.intellihire.dto.ResendOtpRequestDTO;
 import com.intellihire.dto.ResetPasswordRequestDTO;
 import com.intellihire.dto.UserResponseDTO;
 import com.intellihire.dto.VerifyEmailRequestDTO;
+import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.PasswordResetToken;
 import com.intellihire.entity.RevokedToken;
 import com.intellihire.entity.Role;
@@ -52,6 +53,7 @@ public class AuthService {
     private final PasswordResetNotifier passwordResetNotifier;
     private final EmailService emailService;
     private final EmailOtpService emailOtpService;
+    private final AuditService auditService;
     private final long resetExpirationMinutes;
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -73,6 +75,7 @@ public class AuthService {
                 jwtService,
                 authenticationManager,
                 passwordResetNotifier,
+                null,
                 null,
                 null,
                 resetExpirationMinutes
@@ -100,6 +103,34 @@ public class AuthService {
                 passwordResetNotifier,
                 emailService,
                 null,
+                null,
+                resetExpirationMinutes
+        );
+    }
+
+    public AuthService(
+            UserRepository userRepository,
+            PasswordResetTokenRepository passwordResetTokenRepository,
+            RevokedTokenRepository revokedTokenRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            AuthenticationManager authenticationManager,
+            PasswordResetNotifier passwordResetNotifier,
+            EmailService emailService,
+            EmailOtpService emailOtpService,
+            long resetExpirationMinutes
+    ) {
+        this(
+                userRepository,
+                passwordResetTokenRepository,
+                revokedTokenRepository,
+                passwordEncoder,
+                jwtService,
+                authenticationManager,
+                passwordResetNotifier,
+                emailService,
+                emailOtpService,
+                null,
                 resetExpirationMinutes
         );
     }
@@ -115,6 +146,7 @@ public class AuthService {
             PasswordResetNotifier passwordResetNotifier,
             EmailService emailService,
             EmailOtpService emailOtpService,
+            AuditService auditService,
             @Value("${intellihire.security.password-reset.expiration-minutes:15}") long resetExpirationMinutes
     ) {
         this.userRepository = userRepository;
@@ -126,6 +158,7 @@ public class AuthService {
         this.passwordResetNotifier = passwordResetNotifier;
         this.emailService = emailService;
         this.emailOtpService = emailOtpService;
+        this.auditService = auditService;
         this.resetExpirationMinutes = resetExpirationMinutes;
     }
 
@@ -159,6 +192,15 @@ public class AuthService {
         } else if (emailService != null) {
             emailService.sendRegistrationConfirmation(saved.getEmail(), saved.getFullName(), saved.getRole());
         }
+        if (auditService != null) {
+            auditService.recordForUser(
+                    saved,
+                    AuditAction.USER_REGISTERED,
+                    "User",
+                    saved.getId(),
+                    "Registered user account with role " + saved.getRole()
+            );
+        }
 
         return new AuthResponseDTO(token, "Bearer", jwtService.getJwtExpirationMs(), toUserResponse(saved));
     }
@@ -186,6 +228,15 @@ public class AuthService {
         }
 
         String token = jwtService.generateToken(user);
+        if (auditService != null) {
+            auditService.recordForUser(
+                    user,
+                    AuditAction.USER_LOGIN_SUCCESS,
+                    "User",
+                    user.getId(),
+                    "User logged in successfully"
+            );
+        }
         return new AuthResponseDTO(token, "Bearer", jwtService.getJwtExpirationMs(), toUserResponse(user));
     }
 

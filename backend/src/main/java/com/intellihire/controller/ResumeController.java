@@ -15,6 +15,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -72,5 +74,27 @@ public class ResumeController {
     ) {
         Resume savedResume = resumeService.uploadResume(file, candidateName, email, candidateId);
         return ResponseEntity.status(HttpStatus.CREATED).body(savedResume);
+    }
+
+    /**
+     * Deletes a resume by ID when it is not referenced by existing job applications.
+     */
+    @Operation(
+            summary = "Delete uploaded resume",
+            description = "Deletes an uploaded resume record and file (candidates may delete only their own). Requires ADMIN, RECRUITER, or CANDIDATE role."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Resume deleted"),
+            @ApiResponse(responseCode = "400", description = "Invalid ID or resume attached to applications",
+                    content = @Content(schema = @Schema(implementation = GlobalExceptionHandler.ErrorResponse.class))),
+            @ApiResponse(responseCode = "403", description = "Cross-candidate deletion forbidden"),
+            @ApiResponse(responseCode = "404", description = "Resume not found")
+    })
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteResume(
+            @Parameter(description = "Stored resume ID", example = "1") @PathVariable("id") Long id
+    ) {
+        resumeService.deleteResume(id);
+        return ResponseEntity.noContent().build();
     }
 }

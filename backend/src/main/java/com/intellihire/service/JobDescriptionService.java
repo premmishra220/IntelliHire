@@ -1,5 +1,6 @@
 package com.intellihire.service;
 
+import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.JobDescription;
 import com.intellihire.entity.Recruiter;
 import com.intellihire.repository.JobDescriptionRepository;
@@ -21,6 +22,7 @@ public class JobDescriptionService {
 
     private final JobDescriptionRepository jobDescriptionRepository;
     private final RecruiterRepository recruiterRepository;
+    private final AuditService auditService;
 
     /**
      * Constructs a {@code JobDescriptionService} with its required repository dependency.
@@ -28,19 +30,31 @@ public class JobDescriptionService {
      * @param jobDescriptionRepository repository used for job description CRUD and search queries
      */
     public JobDescriptionService(JobDescriptionRepository jobDescriptionRepository) {
-        this(jobDescriptionRepository, null);
+        this(jobDescriptionRepository, null, null);
     }
 
     /**
      * Constructs a {@code JobDescriptionService} with optional recruiter ownership resolution.
      */
-    @Autowired
     public JobDescriptionService(
             JobDescriptionRepository jobDescriptionRepository,
             RecruiterRepository recruiterRepository
     ) {
+        this(jobDescriptionRepository, recruiterRepository, null);
+    }
+
+    /**
+     * Constructs a {@code JobDescriptionService} with recruiter ownership resolution and audit logging.
+     */
+    @Autowired
+    public JobDescriptionService(
+            JobDescriptionRepository jobDescriptionRepository,
+            RecruiterRepository recruiterRepository,
+            AuditService auditService
+    ) {
         this.jobDescriptionRepository = jobDescriptionRepository;
         this.recruiterRepository = recruiterRepository;
+        this.auditService = auditService;
     }
 
     /**
@@ -64,7 +78,16 @@ public class JobDescriptionService {
                 newJob.setCompanyName(owningRecruiter.getCompanyName());
             }
         }
-        return jobDescriptionRepository.save(newJob);
+        JobDescription saved = jobDescriptionRepository.save(newJob);
+        if (auditService != null) {
+            auditService.record(
+                    AuditAction.JOB_CREATED,
+                    "JobDescription",
+                    saved.getId(),
+                    "Created job posting '" + saved.getJobTitle() + "'"
+            );
+        }
+        return saved;
     }
 
     /**
@@ -109,7 +132,16 @@ public class JobDescriptionService {
         enforceRecruiterOwnership(existingJob);
         validateJobInput(updatedJob);
         applyNormalizedFields(existingJob, updatedJob);
-        return jobDescriptionRepository.save(existingJob);
+        JobDescription saved = jobDescriptionRepository.save(existingJob);
+        if (auditService != null) {
+            auditService.record(
+                    AuditAction.JOB_UPDATED,
+                    "JobDescription",
+                    saved.getId(),
+                    "Updated job posting '" + saved.getJobTitle() + "'"
+            );
+        }
+        return saved;
     }
 
     /**
@@ -123,7 +155,16 @@ public class JobDescriptionService {
     public void deleteJob(Long id) {
         JobDescription existingJob = getJobById(id);
         enforceRecruiterOwnership(existingJob);
+        String title = existingJob.getJobTitle();
         jobDescriptionRepository.delete(existingJob);
+        if (auditService != null) {
+            auditService.record(
+                    AuditAction.JOB_DELETED,
+                    "JobDescription",
+                    id,
+                    "Deleted job posting '" + title + "'"
+            );
+        }
     }
 
     /**

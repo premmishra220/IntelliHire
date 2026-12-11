@@ -6,6 +6,7 @@ import com.intellihire.dto.PagedResponseDTO;
 import com.intellihire.dto.RecruiterRequestDTO;
 import com.intellihire.dto.RecruiterResponseDTO;
 import com.intellihire.entity.ApplicationStatus;
+import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.Candidate;
 import com.intellihire.entity.JobApplication;
 import com.intellihire.entity.JobDescription;
@@ -20,6 +21,7 @@ import com.intellihire.repository.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
 import java.util.Locale;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
@@ -37,6 +39,7 @@ public class RecruiterService {
     private final UserRepository userRepository;
     private final JobDescriptionRepository jobDescriptionRepository;
     private final JobApplicationRepository jobApplicationRepository;
+    private final AuditService auditService;
 
     public RecruiterService(
             RecruiterRepository recruiterRepository,
@@ -44,10 +47,22 @@ public class RecruiterService {
             JobDescriptionRepository jobDescriptionRepository,
             JobApplicationRepository jobApplicationRepository
     ) {
+        this(recruiterRepository, userRepository, jobDescriptionRepository, jobApplicationRepository, null);
+    }
+
+    @Autowired
+    public RecruiterService(
+            RecruiterRepository recruiterRepository,
+            UserRepository userRepository,
+            JobDescriptionRepository jobDescriptionRepository,
+            JobApplicationRepository jobApplicationRepository,
+            AuditService auditService
+    ) {
         this.recruiterRepository = recruiterRepository;
         this.userRepository = userRepository;
         this.jobDescriptionRepository = jobDescriptionRepository;
         this.jobApplicationRepository = jobApplicationRepository;
+        this.auditService = auditService;
     }
 
     /**
@@ -75,6 +90,15 @@ public class RecruiterService {
         recruiter.setUser(user);
         applyNormalizedFields(recruiter, companyName, request);
         Recruiter saved = recruiterRepository.save(recruiter);
+        if (auditService != null) {
+            auditService.recordWithFallbackEmail(
+                    authenticatedEmail,
+                    AuditAction.RECRUITER_PROFILE_UPDATED,
+                    "Recruiter",
+                    saved.getId(),
+                    "Updated recruiter profile for company '" + saved.getCompanyName() + "'"
+            );
+        }
         return toResponseDTO(saved);
     }
 
@@ -99,6 +123,15 @@ public class RecruiterService {
         Recruiter recruiter = getRecruiterByEmail(authenticatedEmail);
         applyNormalizedFields(recruiter, companyName, request);
         Recruiter saved = recruiterRepository.save(recruiter);
+        if (auditService != null) {
+            auditService.recordWithFallbackEmail(
+                    authenticatedEmail,
+                    AuditAction.RECRUITER_PROFILE_UPDATED,
+                    "Recruiter",
+                    saved.getId(),
+                    "Updated recruiter profile for company '" + saved.getCompanyName() + "'"
+            );
+        }
         return toResponseDTO(saved);
     }
 

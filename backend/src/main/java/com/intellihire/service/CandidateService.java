@@ -3,6 +3,7 @@ package com.intellihire.service;
 import com.intellihire.dto.CandidateRequestDTO;
 import com.intellihire.dto.CandidateResponseDTO;
 import com.intellihire.dto.ResumeSummaryDTO;
+import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.Candidate;
 import com.intellihire.entity.Resume;
 import com.intellihire.repository.CandidateRepository;
@@ -12,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -29,16 +31,27 @@ public class CandidateService {
 
     private final CandidateRepository candidateRepository;
     private final ResumeRepository resumeRepository;
+    private final AuditService auditService;
 
     /**
      * Constructs a {@code CandidateService} with its required repositories.
-     *
-     * @param candidateRepository repository used for candidate persistence and search
-     * @param resumeRepository    repository used to manage candidate-resume links
      */
     public CandidateService(CandidateRepository candidateRepository, ResumeRepository resumeRepository) {
+        this(candidateRepository, resumeRepository, null);
+    }
+
+    /**
+     * Constructs a {@code CandidateService} with repository and audit dependencies.
+     */
+    @Autowired
+    public CandidateService(
+            CandidateRepository candidateRepository,
+            ResumeRepository resumeRepository,
+            AuditService auditService
+    ) {
         this.candidateRepository = candidateRepository;
         this.resumeRepository = resumeRepository;
+        this.auditService = auditService;
     }
 
     /**
@@ -114,6 +127,14 @@ public class CandidateService {
 
         applyNormalizedFields(existing, fullName, email, request);
         Candidate saved = candidateRepository.save(existing);
+        if (auditService != null) {
+            auditService.record(
+                    AuditAction.CANDIDATE_PROFILE_UPDATED,
+                    "Candidate",
+                    saved.getId(),
+                    "Updated candidate profile id " + saved.getId()
+            );
+        }
         List<Resume> linkedResumes = resumeRepository.findByCandidateId(saved.getId());
         return toResponseDTO(saved, linkedResumes);
     }

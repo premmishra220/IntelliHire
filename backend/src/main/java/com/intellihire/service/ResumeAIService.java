@@ -1,6 +1,7 @@
 package com.intellihire.service;
 
 import com.intellihire.dto.ResumeAnalysisDTO;
+import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.Resume;
 import com.intellihire.repository.ResumeRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -59,21 +60,32 @@ public class ResumeAIService {
 
     private final ResumeRepository resumeRepository;
     private final ChatClient chatClient;
+    private final AuditService auditService;
+
+    public ResumeAIService(ResumeRepository resumeRepository, ChatClient.Builder chatClientBuilder) {
+        this(resumeRepository, chatClientBuilder, null);
+    }
 
     /**
      * Constructs a {@code ResumeAIService} using Spring AI's auto-configured {@link ChatClient.Builder}.
-     *
-     * @param resumeRepository  repository used to fetch stored {@link Resume} records
-     * @param chatClientBuilder builder for creating the {@link ChatClient} backed by Ollama
      */
     @Autowired
-    public ResumeAIService(ResumeRepository resumeRepository, ChatClient.Builder chatClientBuilder) {
-        this(resumeRepository, chatClientBuilder.build());
+    public ResumeAIService(
+            ResumeRepository resumeRepository,
+            ChatClient.Builder chatClientBuilder,
+            AuditService auditService
+    ) {
+        this(resumeRepository, chatClientBuilder.build(), auditService);
     }
 
     ResumeAIService(ResumeRepository resumeRepository, ChatClient chatClient) {
+        this(resumeRepository, chatClient, null);
+    }
+
+    ResumeAIService(ResumeRepository resumeRepository, ChatClient chatClient, AuditService auditService) {
         this.resumeRepository = resumeRepository;
         this.chatClient = chatClient;
+        this.auditService = auditService;
     }
 
     /**
@@ -127,6 +139,14 @@ public class ResumeAIService {
 
             if (analysis == null) {
                 throw new IllegalStateException("AI model returned an empty resume analysis response");
+            }
+            if (auditService != null) {
+                auditService.record(
+                        AuditAction.RESUME_AI_ANALYZED,
+                        "Resume",
+                        resume.getId(),
+                        "AI resume analysis completed for '" + resume.getOriginalFileName() + "'"
+                );
             }
             return analysis;
         } catch (IllegalStateException ex) {

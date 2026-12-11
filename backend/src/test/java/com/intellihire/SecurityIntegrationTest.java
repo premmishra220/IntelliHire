@@ -10,11 +10,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.intellihire.entity.AuditAction;
+import com.intellihire.entity.AuditLog;
 import com.intellihire.entity.Candidate;
 import com.intellihire.entity.EmailOtpToken;
 import com.intellihire.entity.Resume;
 import com.intellihire.entity.Role;
 import com.intellihire.entity.User;
+import com.intellihire.repository.AuditLogRepository;
 import com.intellihire.repository.CandidateRepository;
 import com.intellihire.repository.EmailOtpTokenRepository;
 import com.intellihire.repository.JobApplicationRepository;
@@ -174,6 +177,9 @@ class SecurityIntegrationTest {
     @Autowired
     private EmailService emailService;
 
+    @Autowired
+    private AuditLogRepository auditLogRepository;
+
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -218,6 +224,15 @@ class SecurityIntegrationTest {
             });
         }
         revokedTokenRepository.deleteAll();
+        auditLogRepository.findAll().stream()
+                .filter(log -> log.getUserEmail() != null && (
+                        CANDIDATE_EMAIL.equalsIgnoreCase(log.getUserEmail())
+                                || TEST_CAND_PROFILE_EMAIL.equalsIgnoreCase(log.getUserEmail())
+                                || RECRUITER_EMAIL.equalsIgnoreCase(log.getUserEmail())
+                                || RECRUITER_TWO_EMAIL.equalsIgnoreCase(log.getUserEmail())
+                                || ADMIN_EMAIL.equalsIgnoreCase(log.getUserEmail())
+                ))
+                .forEach(auditLogRepository::delete);
     }
 
     @Test
@@ -1156,6 +1171,206 @@ class SecurityIntegrationTest {
                         .content("{\"email\":\"%s\",\"password\":\"AdminPass123!\"}".formatted(ADMIN_EMAIL)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.user.role").value("ADMIN"));
+    }
+
+    @Test
+    void auditTrailAndSecurity_recordsActivitiesPreventsDuplicatesEnforcesAdminOnlyAndImmutability() throws Exception {
+        LocalDateTime testStart = LocalDateTime.now().minusSeconds(5);
+
+        // 1. Register + verify OTP + login candidate
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "fullName": "Audit Candidate",
+                                  "email": "%s",
+                                  "password": "Password123!",
+                                  "role": "CANDIDATE"
+                                }
+                                """.formatted(CANDIDATE_EMAIL)))
+                .andExpect(status().isCreated());
+        String candOtp = otpNotifier.getLastOtp(CANDIDATE_EMAIL);
+        mockMvc.perform(post("/api/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"otp\":\"%s\"}".formatted(CANDIDATE_EMAIL, candOtp)))
+                .andExpect(status().isOk());
+
+        MvcResult candLogin = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(CANDIDATE_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn();
+        String candToken = extractToken(candLogin);
+        User candUser = userRepository.findByEmailIgnoreCase(CANDIDATE_EMAIL).orElseThrow();
+
+        // 2. Register + verify OTP + login recruiter & create admin
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "fullName": "Audit Recruiter",
+                                  "email": "%s",
+                                  "password": "Password123!",
+                                  "role": "RECRUITER"
+                                }
+                                """.formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isCreated());
+        String recOtp = otpNotifier.getLastOtp(RECRUITER_EMAIL);
+        mockMvc.perform(post("/api/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"otp\":\"%s\"}".formatted(RECRUITER_EMAIL, recOtp)))
+                .andExpect(status().isOk());
+        MvcResult recLogin = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn();
+        String recToken = extractToken(recLogin);
+
+        User adminUser = userRepository.save(new User("Audit Admin", ADMIN_EMAIL, passwordEncoder.encode("AdminPass123!"), Role.ADMIN));
+        String adminToken = jwtService.generateToken(adminUser);
+
+        // Audit endpoints restricted strictly to ADMIN and read-only
+        mockMvc.perform(get("/api/admin/audit-logs")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/admin/audit-logs").header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/admin/audit-logs").header("Authorization", "Bearer " + recToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/admin/audit-logs/action").param("action", "USER_REGISTERED")
+                        .header("Authorization", "Bearer " + recToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(delete("/api/admin/audit-logs/1").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isMethodNotAllowed());
+        mockMvc.perform(put("/api/admin/audit-logs/1").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isMethodNotAllowed());
+
+        // 3. Profiles, jobs, applications, and admin governance actions
+        mockMvc.perform(post("/api/recruiters/profile")
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"companyName\":\"Audit Corp\",\"companyLocation\":\"Pune\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(put("/api/recruiters/profile/me")
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"companyName\":\"Audit Corp Updated\",\"companyLocation\":\"Pune\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/candidates/profile")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"location\":\"Pune\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(put("/api/candidates/profile/me")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"location\":\"Bengaluru\",\"experience\":\"2 yrs\"}"))
+                .andExpect(status().isOk());
+
+        MvcResult jobRes = mockMvc.perform(post("/api/recruiters/jobs")
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"jobTitle\":\"Audit Java Dev\",\"jobDescription\":\"Spring Boot\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long jobId = objectMapper.readTree(jobRes.getResponse().getContentAsString()).get("id").asLong();
+
+        mockMvc.perform(put("/api/recruiters/jobs/" + jobId)
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"jobTitle\":\"Audit Java Dev V2\",\"jobDescription\":\"Spring Boot 4\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(patch("/api/recruiters/jobs/" + jobId + "/status")
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"active\":false}"))
+                .andExpect(status().isOk());
+
+        Candidate candProfile = candidateRepository.findByUserEmailIgnoreCase(CANDIDATE_EMAIL).orElseThrow();
+        Resume resume = new Resume("Audit Candidate", CANDIDATE_EMAIL, "audit_cv.pdf", "audit-" + System.nanoTime() + ".pdf", "application/pdf", 512L);
+        resume.setCandidate(candProfile);
+        resume = resumeRepository.save(resume);
+
+        MvcResult appRes = mockMvc.perform(post("/api/applications")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"candidateId\":%d,\"jobId\":%d,\"resumeId\":%d}".formatted(candProfile.getId(), jobId, resume.getId())))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long appId = objectMapper.readTree(appRes.getResponse().getContentAsString()).get("id").asLong();
+
+        mockMvc.perform(put("/api/recruiters/applications/" + appId + "/status")
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"SHORTLISTED\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(patch("/api/admin/jobs/" + jobId + "/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"active\":true}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/admin/users/" + candUser.getId() + "/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":false}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/applications/" + appId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
+
+        // 4. Query Admin Audit APIs and verify zero duplicate actions and zero secret exposure
+        mockMvc.perform(get("/api/admin/audit-logs/user/" + candUser.getId())
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").isNumber());
+
+        MvcResult jobCreateLogs = mockMvc.perform(get("/api/admin/audit-logs/action")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .param("action", "JOB_CREATED")
+                        .param("sortBy", "createdAt")
+                        .param("sortDir", "desc"))
+                .andExpect(status().isOk())
+                .andReturn();
+        long createdJobLogId = objectMapper.readTree(jobCreateLogs.getResponse().getContentAsString())
+                .get("content").get(0).get("id").asLong();
+
+        // Delegated RecruiterDashboardService.createMyJob -> JobDescriptionService.createJob produces exactly 1 JOB_CREATED for jobId
+        long jobCreatedCount = auditLogRepository.findAll().stream()
+                .filter(l -> l.getAction() == AuditAction.JOB_CREATED && Long.valueOf(jobId).equals(l.getEntityId()))
+                .count();
+        assertThat(jobCreatedCount).isEqualTo(1L);
+
+        // Delegated RecruiterDashboardService.updateApplicationStatus -> JobApplicationService produces exactly 1 APPLICATION_STATUS_CHANGED
+        long appStatusCount = auditLogRepository.findAll().stream()
+                .filter(l -> l.getAction() == AuditAction.APPLICATION_STATUS_CHANGED && Long.valueOf(appId).equals(l.getEntityId()))
+                .count();
+        assertThat(appStatusCount).isEqualTo(1L);
+
+        mockMvc.perform(get("/api/admin/audit-logs/" + createdJobLogId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.action").value("JOB_CREATED"))
+                .andExpect(jsonPath("$.userEmail").value(RECRUITER_EMAIL));
+
+        LocalDateTime testEnd = LocalDateTime.now().plusSeconds(5);
+        mockMvc.perform(get("/api/admin/audit-logs/date-range")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .param("startDate", testStart.toString())
+                        .param("endDate", testEnd.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isNotEmpty());
+
+        mockMvc.perform(get("/api/admin/audit-logs")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .param("action", "EMAIL_VERIFIED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").isNumber());
+
+        // Ensure no secret material ever entered audit descriptions
+        for (AuditLog logEntry : auditLogRepository.findAll()) {
+            assertThat(logEntry.getDescription()).doesNotContain("Password123!").doesNotContain(candOtp).doesNotContain(candToken);
+        }
     }
 
     private String extractToken(MvcResult result) throws Exception {

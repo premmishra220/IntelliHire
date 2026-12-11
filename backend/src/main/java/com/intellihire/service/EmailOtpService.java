@@ -3,6 +3,7 @@ package com.intellihire.service;
 import com.intellihire.dto.MessageResponseDTO;
 import com.intellihire.dto.ResendOtpRequestDTO;
 import com.intellihire.dto.VerifyEmailRequestDTO;
+import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.EmailOtpToken;
 import com.intellihire.entity.Role;
 import com.intellihire.entity.User;
@@ -35,11 +36,37 @@ public class EmailOtpService {
     private final JwtService jwtService;
     private final EmailOtpNotifier emailOtpNotifier;
     private final EmailService emailService;
+    private final AuditService auditService;
     private final long otpExpirationMinutes;
     private final int maxVerificationAttempts;
     private final long resendCooldownSeconds;
     private final int maxResendsPerHour;
     private final SecureRandom secureRandom = new SecureRandom();
+
+    public EmailOtpService(
+            UserRepository userRepository,
+            EmailOtpTokenRepository emailOtpTokenRepository,
+            JwtService jwtService,
+            EmailOtpNotifier emailOtpNotifier,
+            EmailService emailService,
+            long otpExpirationMinutes,
+            int maxVerificationAttempts,
+            long resendCooldownSeconds,
+            int maxResendsPerHour
+    ) {
+        this(
+                userRepository,
+                emailOtpTokenRepository,
+                jwtService,
+                emailOtpNotifier,
+                emailService,
+                null,
+                otpExpirationMinutes,
+                maxVerificationAttempts,
+                resendCooldownSeconds,
+                maxResendsPerHour
+        );
+    }
 
     @Autowired
     public EmailOtpService(
@@ -48,6 +75,7 @@ public class EmailOtpService {
             JwtService jwtService,
             EmailOtpNotifier emailOtpNotifier,
             EmailService emailService,
+            AuditService auditService,
             @Value("${intellihire.security.otp.expiration-minutes:5}") long otpExpirationMinutes,
             @Value("${intellihire.security.otp.max-attempts:5}") int maxVerificationAttempts,
             @Value("${intellihire.security.otp.resend-cooldown-seconds:60}") long resendCooldownSeconds,
@@ -58,6 +86,7 @@ public class EmailOtpService {
         this.jwtService = jwtService;
         this.emailOtpNotifier = emailOtpNotifier;
         this.emailService = emailService;
+        this.auditService = auditService;
         this.otpExpirationMinutes = otpExpirationMinutes;
         this.maxVerificationAttempts = maxVerificationAttempts;
         this.resendCooldownSeconds = resendCooldownSeconds;
@@ -132,6 +161,16 @@ public class EmailOtpService {
 
         user.setEmailVerified(true);
         userRepository.save(user);
+
+        if (auditService != null) {
+            auditService.recordForUser(
+                    user,
+                    AuditAction.EMAIL_VERIFIED,
+                    "User",
+                    user.getId(),
+                    "Verified email address via 6-digit OTP"
+            );
+        }
 
         if (emailService != null) {
             emailService.sendRegistrationConfirmation(user.getEmail(), user.getFullName(), user.getRole());

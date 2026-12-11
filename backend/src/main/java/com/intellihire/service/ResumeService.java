@@ -1,8 +1,10 @@
 package com.intellihire.service;
 
+import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.Candidate;
 import com.intellihire.entity.Resume;
 import com.intellihire.repository.CandidateRepository;
+import com.intellihire.repository.JobApplicationRepository;
 import com.intellihire.repository.ResumeRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.io.IOException;
@@ -19,6 +21,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -42,36 +47,50 @@ public class ResumeService {
     private final ResumeRepository resumeRepository;
     private final ResumeParserService resumeParserService;
     private final CandidateRepository candidateRepository;
+    private final JobApplicationRepository jobApplicationRepository;
+    private final AuditService auditService;
     private final Path storageDirectory;
 
     /**
      * Constructs a {@code ResumeService} with its repository, parser, and configurable upload directory.
-     *
-     * @param resumeRepository    repository used for resume persistence and lookups
-     * @param resumeParserService service used to extract text from stored resume files
-     * @param resumeUploadDir     directory path where uploaded resume files are stored
      */
     public ResumeService(
             ResumeRepository resumeRepository,
             ResumeParserService resumeParserService,
             @Value("${intellihire.storage.resume-dir:${user.home}/intellihire/uploads/resumes}") String resumeUploadDir
     ) {
-        this(resumeRepository, resumeParserService, null, resumeUploadDir);
+        this(resumeRepository, resumeParserService, null, null, null, resumeUploadDir);
     }
 
     /**
      * Constructs a {@code ResumeService} with candidate repository integration for optional resume linking.
      */
-    @Autowired
     public ResumeService(
             ResumeRepository resumeRepository,
             ResumeParserService resumeParserService,
             CandidateRepository candidateRepository,
             @Value("${intellihire.storage.resume-dir:${user.home}/intellihire/uploads/resumes}") String resumeUploadDir
     ) {
+        this(resumeRepository, resumeParserService, candidateRepository, null, null, resumeUploadDir);
+    }
+
+    /**
+     * Constructs a {@code ResumeService} with candidate, application, and audit dependencies.
+     */
+    @Autowired
+    public ResumeService(
+            ResumeRepository resumeRepository,
+            ResumeParserService resumeParserService,
+            CandidateRepository candidateRepository,
+            JobApplicationRepository jobApplicationRepository,
+            AuditService auditService,
+            @Value("${intellihire.storage.resume-dir:${user.home}/intellihire/uploads/resumes}") String resumeUploadDir
+    ) {
         this.resumeRepository = resumeRepository;
         this.resumeParserService = resumeParserService;
         this.candidateRepository = candidateRepository;
+        this.jobApplicationRepository = jobApplicationRepository;
+        this.auditService = auditService;
         this.storageDirectory = Paths.get(resumeUploadDir).toAbsolutePath().normalize();
     }
 
@@ -131,10 +150,79 @@ public class ResumeService {
         resume.setExtractedText(extractedText);
 
         try {
-            return resumeRepository.save(resume);
+            Resume saved = resumeRepository.save(resume);
+            if (auditService != null) {
+                auditService.record(
+                        AuditAction.RESUME_UPLOADED,
+                        "Resume",
+                        saved.getId(),
+                        "Uploaded resume '" + saved.getOriginalFileName() + "'"
+                );
+            }
+            return saved;
         } catch (RuntimeException ex) {
             deleteQuietly(targetLocation);
             throw ex;
+        }
+    }
+
+    /**
+     * Deletes a persisted resume record and its stored file on disk if not attached to job applications.
+     */
+    @Transactional
+    public void deleteResume(Long id) {
+        if (id == null || id <= 0) {
+            throw new IllegalArgumentException("Resume ID must be a positive number");
+        }
+        Resume existing = resumeRepository.findById(id)
+                .orElseThrow(() -> new EntityNotFoundException("Resume not found with id: " + id));
+        enforceResumeOwnershipIfCandidateRole(existing);
+
+        if (jobApplicationRepository != null && jobApplicationRepository.existsByResumeId(id)) {
+            throw new IllegalArgumentException(
+                    "Cannot delete resume with id " + id + " because it is attached to existing job applications"
+            );
+        }
+
+        String originalFileName = existing.getOriginalFileName();
+        String storedFileName = existing.getStoredFileName();
+        resumeRepository.delete(existing);
+        if (storedFileName != null && !storedFileName.isBlank()) {
+            deleteQuietly(resolveStoragePath(storedFileName));
+        }
+
+        if (auditService != null) {
+            auditService.record(
+                    AuditAction.RESUME_DELETED,
+                    "Resume",
+                    id,
+                    "Deleted resume '" + originalFileName + "'"
+            );
+        }
+    }
+
+    private void enforceResumeOwnershipIfCandidateRole(Resume resume) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return;
+        }
+        boolean isPrivileged = authentication.getAuthorities().stream()
+                .anyMatch(auth -> "ROLE_ADMIN".equals(auth.getAuthority()) || "ROLE_RECRUITER".equals(auth.getAuthority()));
+        if (isPrivileged) {
+            return;
+        }
+        boolean isCandidate = authentication.getAuthorities().stream()
+                .anyMatch(auth -> "ROLE_CANDIDATE".equals(auth.getAuthority()));
+        if (!isCandidate) {
+            return;
+        }
+        Candidate owner = resume.getCandidate();
+        String callerEmail = authentication.getName();
+        boolean ownsByCandidateUser = owner != null && owner.getUser() != null
+                && owner.getUser().getEmail().equalsIgnoreCase(callerEmail);
+        boolean ownsByResumeEmail = resume.getEmail() != null && resume.getEmail().equalsIgnoreCase(callerEmail);
+        if (!ownsByCandidateUser && !ownsByResumeEmail) {
+            throw new AccessDeniedException("You do not have permission to delete another candidate's resume");
         }
     }
 

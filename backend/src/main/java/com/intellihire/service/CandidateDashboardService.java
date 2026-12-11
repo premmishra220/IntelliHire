@@ -9,6 +9,7 @@ import com.intellihire.dto.JobApplicationResponseDTO;
 import com.intellihire.dto.PagedResponseDTO;
 import com.intellihire.dto.ResumeSummaryDTO;
 import com.intellihire.entity.ApplicationStatus;
+import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.Candidate;
 import com.intellihire.entity.JobApplication;
 import com.intellihire.entity.JobDescription;
@@ -24,6 +25,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -44,6 +46,7 @@ public class CandidateDashboardService {
     private final UserRepository userRepository;
     private final JobApplicationRepository jobApplicationRepository;
     private final ResumeRepository resumeRepository;
+    private final AuditService auditService;
 
     public CandidateDashboardService(
             CandidateRepository candidateRepository,
@@ -51,10 +54,22 @@ public class CandidateDashboardService {
             JobApplicationRepository jobApplicationRepository,
             ResumeRepository resumeRepository
     ) {
+        this(candidateRepository, userRepository, jobApplicationRepository, resumeRepository, null);
+    }
+
+    @Autowired
+    public CandidateDashboardService(
+            CandidateRepository candidateRepository,
+            UserRepository userRepository,
+            JobApplicationRepository jobApplicationRepository,
+            ResumeRepository resumeRepository,
+            AuditService auditService
+    ) {
         this.candidateRepository = candidateRepository;
         this.userRepository = userRepository;
         this.jobApplicationRepository = jobApplicationRepository;
         this.resumeRepository = resumeRepository;
+        this.auditService = auditService;
     }
 
     /**
@@ -130,6 +145,15 @@ public class CandidateDashboardService {
         }
         applyOptionalFields(candidate, request);
         Candidate saved = candidateRepository.save(candidate);
+        if (auditService != null) {
+            auditService.recordWithFallbackEmail(
+                    authenticatedEmail,
+                    AuditAction.CANDIDATE_PROFILE_UPDATED,
+                    "Candidate",
+                    saved.getId(),
+                    "Candidate updated self-service profile"
+            );
+        }
         List<Resume> resumes = resumeRepository.findByCandidateIdOrderByUploadedAtDesc(saved.getId());
         return toCandidateResponseDTO(saved, resumes);
     }

@@ -39,7 +39,8 @@ class OpenApiConfigTest {
                         "Candidate Dashboard",
                         "Recruiter Management",
                         "Recruiter Dashboard",
-                        "Admin Management"
+                        "Admin Management",
+                        "Audit Trail"
                 );
     }
 }

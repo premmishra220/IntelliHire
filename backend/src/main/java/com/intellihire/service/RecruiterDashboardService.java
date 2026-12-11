@@ -10,6 +10,7 @@ import com.intellihire.dto.RecruiterDashboardDTO;
 import com.intellihire.dto.RecruiterDashboardStatsDTO;
 import com.intellihire.dto.RecruiterResponseDTO;
 import com.intellihire.entity.ApplicationStatus;
+import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.Candidate;
 import com.intellihire.entity.JobApplication;
 import com.intellihire.entity.JobDescription;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -49,6 +51,7 @@ public class RecruiterDashboardService {
     private final JobDescriptionService jobDescriptionService;
     private final JobApplicationService jobApplicationService;
     private final CandidateService candidateService;
+    private final AuditService auditService;
 
     public RecruiterDashboardService(
             RecruiterRepository recruiterRepository,
@@ -58,12 +61,34 @@ public class RecruiterDashboardService {
             JobApplicationService jobApplicationService,
             CandidateService candidateService
     ) {
+        this(
+                recruiterRepository,
+                jobDescriptionRepository,
+                jobApplicationRepository,
+                jobDescriptionService,
+                jobApplicationService,
+                candidateService,
+                null
+        );
+    }
+
+    @Autowired
+    public RecruiterDashboardService(
+            RecruiterRepository recruiterRepository,
+            JobDescriptionRepository jobDescriptionRepository,
+            JobApplicationRepository jobApplicationRepository,
+            JobDescriptionService jobDescriptionService,
+            JobApplicationService jobApplicationService,
+            CandidateService candidateService,
+            AuditService auditService
+    ) {
         this.recruiterRepository = recruiterRepository;
         this.jobDescriptionRepository = jobDescriptionRepository;
         this.jobApplicationRepository = jobApplicationRepository;
         this.jobDescriptionService = jobDescriptionService;
         this.jobApplicationService = jobApplicationService;
         this.candidateService = candidateService;
+        this.auditService = auditService;
     }
 
     /**
@@ -229,6 +254,15 @@ public class RecruiterDashboardService {
         JobDescription job = getOwnedJobEntity(recruiter, jobId);
         job.setActive(request.getActive());
         JobDescription saved = jobDescriptionRepository.save(job);
+        if (auditService != null) {
+            auditService.recordWithFallbackEmail(
+                    authenticatedEmail,
+                    AuditAction.JOB_STATUS_CHANGED,
+                    "JobDescription",
+                    saved.getId(),
+                    "Recruiter set job '" + saved.getJobTitle() + "' active=" + saved.isActive()
+            );
+        }
         return toJobResponseDTO(saved);
     }
 

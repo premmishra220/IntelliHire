@@ -15,6 +15,7 @@ import com.intellihire.dto.UserResponseDTO;
 import com.intellihire.dto.UserRoleUpdateDTO;
 import com.intellihire.dto.UserStatusUpdateDTO;
 import com.intellihire.entity.ApplicationStatus;
+import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.Candidate;
 import com.intellihire.entity.JobApplication;
 import com.intellihire.entity.JobDescription;
@@ -37,6 +38,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -62,6 +64,7 @@ public class AdminService {
     private final JobApplicationRepository jobApplicationRepository;
     private final CandidateService candidateService;
     private final RecruiterService recruiterService;
+    private final AuditService auditService;
 
     public AdminService(
             UserRepository userRepository,
@@ -73,6 +76,31 @@ public class AdminService {
             CandidateService candidateService,
             RecruiterService recruiterService
     ) {
+        this(
+                userRepository,
+                candidateRepository,
+                recruiterRepository,
+                resumeRepository,
+                jobDescriptionRepository,
+                jobApplicationRepository,
+                candidateService,
+                recruiterService,
+                null
+        );
+    }
+
+    @Autowired
+    public AdminService(
+            UserRepository userRepository,
+            CandidateRepository candidateRepository,
+            RecruiterRepository recruiterRepository,
+            ResumeRepository resumeRepository,
+            JobDescriptionRepository jobDescriptionRepository,
+            JobApplicationRepository jobApplicationRepository,
+            CandidateService candidateService,
+            RecruiterService recruiterService,
+            AuditService auditService
+    ) {
         this.userRepository = userRepository;
         this.candidateRepository = candidateRepository;
         this.recruiterRepository = recruiterRepository;
@@ -81,6 +109,7 @@ public class AdminService {
         this.jobApplicationRepository = jobApplicationRepository;
         this.candidateService = candidateService;
         this.recruiterService = recruiterService;
+        this.auditService = auditService;
     }
 
     /**
@@ -230,7 +259,17 @@ public class AdminService {
             throw new IllegalArgumentException("Administrators cannot disable their own account");
         }
         targetUser.setEnabled(request.getEnabled());
-        return toUserResponseDTO(userRepository.save(targetUser));
+        User saved = userRepository.save(targetUser);
+        if (auditService != null) {
+            auditService.recordWithFallbackEmail(
+                    adminEmail,
+                    AuditAction.ADMIN_USER_STATUS_CHANGED,
+                    "User",
+                    saved.getId(),
+                    "Admin set user enabled=" + saved.isEnabled()
+            );
+        }
+        return toUserResponseDTO(saved);
     }
 
     /**
@@ -250,8 +289,19 @@ public class AdminService {
         if (targetUser.getEmail().equalsIgnoreCase(adminEmail) && request.getRole() != Role.ADMIN) {
             throw new IllegalArgumentException("Administrators cannot demote or change their own ADMIN role");
         }
+        Role previousRole = targetUser.getRole();
         targetUser.setRole(request.getRole());
-        return toUserResponseDTO(userRepository.save(targetUser));
+        User saved = userRepository.save(targetUser);
+        if (auditService != null) {
+            auditService.recordWithFallbackEmail(
+                    adminEmail,
+                    AuditAction.ADMIN_USER_ROLE_CHANGED,
+                    "User",
+                    saved.getId(),
+                    "Admin changed user role from " + previousRole + " to " + saved.getRole()
+            );
+        }
+        return toUserResponseDTO(saved);
     }
 
     /**
@@ -407,7 +457,16 @@ public class AdminService {
         }
         JobDescription job = getJobEntity(jobId);
         job.setActive(request.getActive());
-        return toJobResponseDTO(jobDescriptionRepository.save(job));
+        JobDescription saved = jobDescriptionRepository.save(job);
+        if (auditService != null) {
+            auditService.record(
+                    AuditAction.ADMIN_JOB_STATUS_CHANGED,
+                    "JobDescription",
+                    saved.getId(),
+                    "Admin set job '" + saved.getJobTitle() + "' active=" + saved.isActive()
+            );
+        }
+        return toJobResponseDTO(saved);
     }
 
     /**
