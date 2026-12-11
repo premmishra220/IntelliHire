@@ -43,6 +43,7 @@ import com.intellihire.service.EmailOtpNotifier;
 import com.intellihire.service.EmailService;
 import com.intellihire.service.JwtService;
 import com.intellihire.service.PasswordResetNotifier;
+import com.intellihire.service.VectorSimilarityService;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
@@ -198,6 +199,9 @@ class SecurityIntegrationTest {
 
     @Autowired
     private DocumentEmbeddingRepository documentEmbeddingRepository;
+
+    @Autowired
+    private VectorSimilarityService vectorSimilarityService;
 
     private MockMvc mockMvc;
 
@@ -1984,6 +1988,128 @@ class SecurityIntegrationTest {
                 .andExpect(status().isNoContent());
         assertThat(documentEmbeddingRepository.countBySourceTypeAndSourceId(EmbeddingSourceType.JOB, jobId))
                 .isZero();
+    }
+
+    @Test
+    void vectorSearch_mysqlScopedQueriesAndSecurityEnforcementIntegration() throws Exception {
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"VS Cand\",\"email\":\"%s\",\"password\":\"Password123!\",\"role\":\"CANDIDATE\"}".formatted(CANDIDATE_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(CANDIDATE_EMAIL);
+        String candToken = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(CANDIDATE_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"VS Rec\",\"email\":\"%s\",\"password\":\"Password123!\",\"role\":\"RECRUITER\"}".formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(RECRUITER_EMAIL);
+        String recToken = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        mockMvc.perform(post("/api/recruiters/profile")
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"companyName\":\"VSCorp\",\"companyLocation\":\"Pune\"}"))
+                .andExpect(status().isCreated());
+
+        MvcResult candRes = mockMvc.perform(post("/api/candidates/profile")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"location\":\"Pune\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long candId = objectMapper.readTree(candRes.getResponse().getContentAsString()).get("id").asLong();
+        Candidate cand = candidateRepository.findById(candId).orElseThrow();
+        User candUser = userRepository.findByEmailIgnoreCase(CANDIDATE_EMAIL).orElseThrow();
+
+        Candidate otherCand = candidateRepository.save(new Candidate("VS Other", TEST_CAND_PROFILE_EMAIL, null, "Delhi", "2 yrs", "Dev", "B.Tech"));
+        Resume ownResume = new Resume("VS Cand", CANDIDATE_EMAIL, "own.pdf", "vs-own-" + System.nanoTime() + ".pdf", "application/pdf", 128L);
+        ownResume.setCandidate(cand);
+        ownResume = resumeRepository.save(ownResume);
+
+        Resume otherResume = new Resume("VS Other", TEST_CAND_PROFILE_EMAIL, "other.pdf", "vs-other-" + System.nanoTime() + ".pdf", "application/pdf", 128L);
+        otherResume.setCandidate(otherCand);
+        otherResume = resumeRepository.save(otherResume);
+
+        MvcResult activeJobRes = mockMvc.perform(post("/api/recruiters/jobs")
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"jobTitle\":\"Active Java Role\",\"jobDescription\":\"Java Spring Boot\",\"requiredSkills\":\"Java\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long activeJobId = objectMapper.readTree(activeJobRes.getResponse().getContentAsString()).get("id").asLong();
+
+        MvcResult inactiveJobRes = mockMvc.perform(post("/api/recruiters/jobs")
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"jobTitle\":\"Paused Java Role\",\"jobDescription\":\"Java Docker\",\"requiredSkills\":\"Docker\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long inactiveJobId = objectMapper.readTree(inactiveJobRes.getResponse().getContentAsString()).get("id").asLong();
+        mockMvc.perform(patch("/api/recruiters/jobs/" + inactiveJobId + "/status")
+                        .header("Authorization", "Bearer " + recToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"active\":false}"))
+                .andExpect(status().isOk());
+
+        // Persist binary embeddings in MySQL for own resume, other resume, active job, and inactive job
+        documentEmbeddingRepository.saveAll(List.of(
+                new DocumentEmbedding(EmbeddingSourceType.RESUME, ownResume.getId(), cand.getId(), 0, 1,
+                        "Java 21 Spring Boot", "h1", "nomic-embed-text", 2, 1.0, new float[]{1.0f, 0.0f}, "own.pdf"),
+                new DocumentEmbedding(EmbeddingSourceType.RESUME, otherResume.getId(), otherCand.getId(), 0, 1,
+                        "Java 21 Spring Boot", "h2", "nomic-embed-text", 2, 1.0, new float[]{1.0f, 0.0f}, "other.pdf"),
+                new DocumentEmbedding(EmbeddingSourceType.JOB, activeJobId, null, 0, 1,
+                        "Active Java Role", "h3", "nomic-embed-text", 2, 1.0, new float[]{0.8f, 0.6f}, "Active Java Role"),
+                new DocumentEmbedding(EmbeddingSourceType.JOB, inactiveJobId, null, 0, 1,
+                        "Paused Java Role", "h4", "nomic-embed-text", 2, 1.0, new float[]{0.0f, 1.0f}, "Paused Java Role")
+        ));
+
+        // Verify MySQL scoped JPQL queries return strictly authorized rows
+        List<DocumentEmbedding> ownScoped = documentEmbeddingRepository.findResumeEmbeddingsOwnedByUser(
+                candUser.getId(), CANDIDATE_EMAIL
+        );
+        assertThat(ownScoped).extracting(DocumentEmbedding::getSourceId).containsExactly(ownResume.getId());
+
+        List<DocumentEmbedding> activeJobs = documentEmbeddingRepository.findActiveJobEmbeddings();
+        assertThat(activeJobs).extracting(DocumentEmbedding::getSourceId)
+                .contains(activeJobId)
+                .doesNotContain(inactiveJobId);
+
+        assertThat(VectorSimilarityService.cosineSimilarity(
+                ownScoped.get(0).getEmbeddingVector(),
+                activeJobs.stream().filter(e -> e.getSourceId().equals(activeJobId)).findFirst().orElseThrow().getEmbeddingVector()
+        )).isEqualTo(0.8);
+        assertThat(vectorSimilarityService).isNotNull();
+
+        // HTTP security & parameter validation
+        mockMvc.perform(get("/api/search/resumes").param("query", "Java")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/search/resumes")
+                        .header("Authorization", "Bearer " + recToken)
+                        .param("query", "   "))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/search/jobs")
+                        .header("Authorization", "Bearer " + recToken)
+                        .param("query", "Java")
+                        .param("minSimilarity", "1.5"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/search/resumes")
+                        .header("Authorization", "Bearer " + candToken)
+                        .param("query", "Java")
+                        .param("candidateId", String.valueOf(otherCand.getId())))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/search/jobs")
+                        .header("Authorization", "Bearer " + candToken)
+                        .param("query", "Java")
+                        .param("includeInactive", "true"))
+                .andExpect(status().isForbidden());
     }
 
     private void verifyRegisteredEmail(String email) throws Exception {

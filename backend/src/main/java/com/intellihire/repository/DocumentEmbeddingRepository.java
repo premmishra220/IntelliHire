@@ -18,6 +18,51 @@ public interface DocumentEmbeddingRepository extends JpaRepository<DocumentEmbed
             Long sourceId
     );
 
+    List<DocumentEmbedding> findBySourceTypeOrderBySourceIdAscChunkIndexAsc(EmbeddingSourceType sourceType);
+
+    List<DocumentEmbedding> findBySourceTypeAndCandidateIdOrderBySourceIdAscChunkIndexAsc(
+            EmbeddingSourceType sourceType,
+            Long candidateId
+    );
+
+    @Query("""
+            SELECT de FROM DocumentEmbedding de
+            WHERE de.sourceType = com.intellihire.entity.EmbeddingSourceType.RESUME
+              AND de.sourceId IN (
+                  SELECT r.id FROM Resume r
+                  LEFT JOIN r.candidate c
+                  LEFT JOIN c.user cu
+                  WHERE cu.id = :userId OR LOWER(COALESCE(r.email, '')) = LOWER(:email)
+              )
+            ORDER BY de.sourceId ASC, de.chunkIndex ASC
+            """)
+    List<DocumentEmbedding> findResumeEmbeddingsOwnedByUser(
+            @Param("userId") Long userId,
+            @Param("email") String email
+    );
+
+    @Query("""
+            SELECT de FROM DocumentEmbedding de
+            WHERE de.sourceType = com.intellihire.entity.EmbeddingSourceType.JOB
+              AND de.sourceId IN (
+                  SELECT j.id FROM JobDescription j
+                  WHERE j.active = true
+              )
+            ORDER BY de.sourceId ASC, de.chunkIndex ASC
+            """)
+    List<DocumentEmbedding> findActiveJobEmbeddings();
+
+    @Query("""
+            SELECT de FROM DocumentEmbedding de
+            WHERE de.sourceType = com.intellihire.entity.EmbeddingSourceType.JOB
+              AND de.sourceId IN (
+                  SELECT j.id FROM JobDescription j
+                  WHERE j.recruiter.id = :recruiterId
+              )
+            ORDER BY de.sourceId ASC, de.chunkIndex ASC
+            """)
+    List<DocumentEmbedding> findJobEmbeddingsByRecruiterId(@Param("recruiterId") Long recruiterId);
+
     List<DocumentEmbedding> findByCandidateIdOrderBySourceIdAscChunkIndexAsc(Long candidateId);
 
     boolean existsBySourceTypeAndSourceId(EmbeddingSourceType sourceType, Long sourceId);

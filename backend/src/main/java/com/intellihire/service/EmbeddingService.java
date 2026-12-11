@@ -322,6 +322,19 @@ public class EmbeddingService {
     }
 
     /**
+     * Generates and validates a dense float embedding vector for a natural-language search query
+     * without persisting the query text as a stored document chunk.
+     */
+    public float[] embedQueryText(String queryText) {
+        String normalized = normalizeDocumentText(queryText);
+        if (normalized == null) {
+            throw new IllegalArgumentException("Search query must not be null or blank");
+        }
+        List<ValidatedVector> vectors = generateAndValidateVectors(List.of(normalized));
+        return vectors.get(0).values();
+    }
+
+    /**
      * Splits source text into overlapping token chunks while preserving source metadata on every chunk
      * and ensuring non-blank input never loses content.
      */

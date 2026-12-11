@@ -33,6 +33,7 @@ class OpenApiConfigTest {
                         "AI Resume Analysis",
                         "AI Interview Questions",
                         "Document Embeddings",
+                        "Vector Similarity Search",
                         "Job Management",
                         "Resume Matching",
                         "Semantic AI Matching",
