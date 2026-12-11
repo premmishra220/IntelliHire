@@ -49,6 +49,7 @@ public class ResumeService {
     private final CandidateRepository candidateRepository;
     private final JobApplicationRepository jobApplicationRepository;
     private final AuditService auditService;
+    private final EmbeddingService embeddingService;
     private final Path storageDirectory;
 
     /**
@@ -59,7 +60,7 @@ public class ResumeService {
             ResumeParserService resumeParserService,
             @Value("${intellihire.storage.resume-dir:${user.home}/intellihire/uploads/resumes}") String resumeUploadDir
     ) {
-        this(resumeRepository, resumeParserService, null, null, null, resumeUploadDir);
+        this(resumeRepository, resumeParserService, null, null, null, null, resumeUploadDir);
     }
 
     /**
@@ -71,13 +72,12 @@ public class ResumeService {
             CandidateRepository candidateRepository,
             @Value("${intellihire.storage.resume-dir:${user.home}/intellihire/uploads/resumes}") String resumeUploadDir
     ) {
-        this(resumeRepository, resumeParserService, candidateRepository, null, null, resumeUploadDir);
+        this(resumeRepository, resumeParserService, candidateRepository, null, null, null, resumeUploadDir);
     }
 
     /**
      * Constructs a {@code ResumeService} with candidate, application, and audit dependencies.
      */
-    @Autowired
     public ResumeService(
             ResumeRepository resumeRepository,
             ResumeParserService resumeParserService,
@@ -86,11 +86,28 @@ public class ResumeService {
             AuditService auditService,
             @Value("${intellihire.storage.resume-dir:${user.home}/intellihire/uploads/resumes}") String resumeUploadDir
     ) {
+        this(resumeRepository, resumeParserService, candidateRepository, jobApplicationRepository, auditService, null, resumeUploadDir);
+    }
+
+    /**
+     * Constructs a {@code ResumeService} with candidate, application, audit, and embedding synchronization dependencies.
+     */
+    @Autowired
+    public ResumeService(
+            ResumeRepository resumeRepository,
+            ResumeParserService resumeParserService,
+            CandidateRepository candidateRepository,
+            JobApplicationRepository jobApplicationRepository,
+            AuditService auditService,
+            EmbeddingService embeddingService,
+            @Value("${intellihire.storage.resume-dir:${user.home}/intellihire/uploads/resumes}") String resumeUploadDir
+    ) {
         this.resumeRepository = resumeRepository;
         this.resumeParserService = resumeParserService;
         this.candidateRepository = candidateRepository;
         this.jobApplicationRepository = jobApplicationRepository;
         this.auditService = auditService;
+        this.embeddingService = embeddingService;
         this.storageDirectory = Paths.get(resumeUploadDir).toAbsolutePath().normalize();
     }
 
@@ -151,6 +168,9 @@ public class ResumeService {
 
         try {
             Resume saved = resumeRepository.save(resume);
+            if (embeddingService != null) {
+                embeddingService.syncResumeEmbeddingsSafely(saved);
+            }
             if (auditService != null) {
                 auditService.record(
                         AuditAction.RESUME_UPLOADED,
@@ -187,6 +207,9 @@ public class ResumeService {
         String originalFileName = existing.getOriginalFileName();
         String storedFileName = existing.getStoredFileName();
         resumeRepository.delete(existing);
+        if (embeddingService != null) {
+            embeddingService.deleteResumeEmbeddings(id);
+        }
         if (storedFileName != null && !storedFileName.isBlank()) {
             deleteQuietly(resolveStoragePath(storedFileName));
         }
@@ -260,7 +283,11 @@ public class ResumeService {
         }
         resume.setCandidateName(trimToNull(resume.getCandidateName()));
         resume.setEmail(normalizeEmail(resume.getEmail()));
-        return resumeRepository.save(resume);
+        Resume saved = resumeRepository.save(resume);
+        if (embeddingService != null) {
+            embeddingService.syncResumeEmbeddingsSafely(saved);
+        }
+        return saved;
     }
 
     /**

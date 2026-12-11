@@ -14,7 +14,9 @@ import com.intellihire.entity.ApplicationStatus;
 import com.intellihire.entity.AuditAction;
 import com.intellihire.entity.AuditLog;
 import com.intellihire.entity.Candidate;
+import com.intellihire.entity.DocumentEmbedding;
 import com.intellihire.entity.EmailOtpToken;
+import com.intellihire.entity.EmbeddingSourceType;
 import com.intellihire.entity.InterviewGenerationSource;
 import com.intellihire.entity.InterviewQuestion;
 import com.intellihire.entity.InterviewQuestionSet;
@@ -27,6 +29,7 @@ import com.intellihire.entity.Role;
 import com.intellihire.entity.User;
 import com.intellihire.repository.AuditLogRepository;
 import com.intellihire.repository.CandidateRepository;
+import com.intellihire.repository.DocumentEmbeddingRepository;
 import com.intellihire.repository.EmailOtpTokenRepository;
 import com.intellihire.repository.InterviewQuestionSetRepository;
 import com.intellihire.repository.JobApplicationRepository;
@@ -193,6 +196,9 @@ class SecurityIntegrationTest {
     @Autowired
     private InterviewQuestionSetRepository interviewQuestionSetRepository;
 
+    @Autowired
+    private DocumentEmbeddingRepository documentEmbeddingRepository;
+
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -218,6 +224,11 @@ class SecurityIntegrationTest {
             candidateRepository.findByEmailIgnoreCase(email).ifPresent(candidate -> {
                 jobApplicationRepository.findByCandidateId(candidate.getId()).forEach(jobApplicationRepository::delete);
                 resumeRepository.findByCandidateId(candidate.getId()).forEach(resume -> {
+                    documentEmbeddingRepository.deleteAll(
+                            documentEmbeddingRepository.findBySourceTypeAndSourceIdOrderByChunkIndexAsc(
+                                    EmbeddingSourceType.RESUME, resume.getId()
+                            )
+                    );
                     interviewQuestionSetRepository.deleteAll(interviewQuestionSetRepository.findByResumeId(resume.getId()));
                     resumeRepository.delete(resume);
                 });
@@ -229,6 +240,11 @@ class SecurityIntegrationTest {
                 jobDescriptionRepository.findAll().stream()
                         .filter(job -> job.getRecruiter() != null && job.getRecruiter().getId().equals(recruiter.getId()))
                         .forEach(job -> {
+                            documentEmbeddingRepository.deleteAll(
+                                    documentEmbeddingRepository.findBySourceTypeAndSourceIdOrderByChunkIndexAsc(
+                                            EmbeddingSourceType.JOB, job.getId()
+                                    )
+                            );
                             interviewQuestionSetRepository.deleteAll(interviewQuestionSetRepository.findByJobDescriptionId(job.getId()));
                             jobDescriptionRepository.delete(job);
                         });
@@ -1827,6 +1843,147 @@ class SecurityIntegrationTest {
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(org.hamcrest.Matchers.greaterThanOrEqualTo(2)));
+    }
+
+    @Test
+    void embeddings_mysqlBinaryVectorPersistenceDeletionCleanupAndSecurityIntegration() throws Exception {
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Emb Cand\",\"email\":\"%s\",\"password\":\"Password123!\",\"role\":\"CANDIDATE\"}".formatted(CANDIDATE_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(CANDIDATE_EMAIL);
+        String candToken = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(CANDIDATE_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Emb Rec 1\",\"email\":\"%s\",\"password\":\"Password123!\",\"role\":\"RECRUITER\"}".formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(RECRUITER_EMAIL);
+        String rec1Token = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(RECRUITER_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Emb Rec 2\",\"email\":\"%s\",\"password\":\"Password123!\",\"role\":\"RECRUITER\"}".formatted(RECRUITER_TWO_EMAIL)))
+                .andExpect(status().isCreated());
+        verifyRegisteredEmail(RECRUITER_TWO_EMAIL);
+        String rec2Token = extractToken(mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"Password123!\"}".formatted(RECRUITER_TWO_EMAIL)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        User adminUser = userRepository.save(new User("Emb Admin", ADMIN_EMAIL, passwordEncoder.encode("AdminPass123!"), Role.ADMIN));
+        String adminToken = jwtService.generateToken(adminUser);
+
+        mockMvc.perform(post("/api/recruiters/profile")
+                        .header("Authorization", "Bearer " + rec1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"companyName\":\"EmbCorp\",\"companyLocation\":\"Pune\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/recruiters/profile")
+                        .header("Authorization", "Bearer " + rec2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"companyName\":\"OtherEmbCorp\",\"companyLocation\":\"Mumbai\"}"))
+                .andExpect(status().isCreated());
+
+        MvcResult candProfileRes = mockMvc.perform(post("/api/candidates/profile")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"location\":\"Pune\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long candId = objectMapper.readTree(candProfileRes.getResponse().getContentAsString()).get("id").asLong();
+        Candidate cand = candidateRepository.findById(candId).orElseThrow();
+
+        Resume resume = new Resume("Emb Cand", CANDIDATE_EMAIL, "emb_cv.pdf", "emb-" + System.nanoTime() + ".pdf", "application/pdf", 512L);
+        resume.setCandidate(cand);
+        resume.setExtractedText("Java 21 and Spring Boot backend engineer.");
+        resume = resumeRepository.save(resume);
+
+        MvcResult jobRes = mockMvc.perform(post("/api/recruiters/jobs")
+                        .header("Authorization", "Bearer " + rec1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"jobTitle\":\"Java Engineer\",\"jobDescription\":\"Spring Boot services\",\"requiredSkills\":\"Java, Spring Boot\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long jobId = objectMapper.readTree(jobRes.getResponse().getContentAsString()).get("id").asLong();
+
+        // Persist IEEE-754 binary embedding vectors directly in MySQL and verify exact float[] round-trip
+        float[] sampleVec = new float[]{0.25f, -0.5f, 0.75f, 1.0f};
+        documentEmbeddingRepository.save(new DocumentEmbedding(
+                EmbeddingSourceType.RESUME, resume.getId(), cand.getId(), 0, 1,
+                "Java 21 and Spring Boot backend engineer.", "hash-resume", "nomic-embed-text",
+                4, 1.3693, sampleVec, "emb_cv.pdf"
+        ));
+        documentEmbeddingRepository.save(new DocumentEmbedding(
+                EmbeddingSourceType.JOB, jobId, null, 0, 1,
+                "Java Engineer", "hash-job", "nomic-embed-text",
+                4, 1.3693, sampleVec, "Java Engineer"
+        ));
+
+        List<DocumentEmbedding> loaded = documentEmbeddingRepository
+                .findBySourceTypeAndSourceIdOrderByChunkIndexAsc(EmbeddingSourceType.RESUME, resume.getId());
+        assertThat(loaded).hasSize(1);
+        assertThat(loaded.get(0).getEmbeddingVector()).containsExactly(sampleVec);
+
+        // Security checks: unauthenticated 401; metadata status never exposes raw vectors; cross-role / cross-owner 403
+        mockMvc.perform(get("/api/embeddings/status").param("sourceType", "RESUME").param("sourceId", String.valueOf(resume.getId())))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/embeddings/status")
+                        .header("Authorization", "Bearer " + candToken)
+                        .param("sourceType", "RESUME")
+                        .param("sourceId", String.valueOf(resume.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.embedded").value(true))
+                .andExpect(jsonPath("$.chunkCount").value(1))
+                .andExpect(jsonPath("$.dimensions").value(4))
+                .andExpect(jsonPath("$.embeddingVector").doesNotExist())
+                .andExpect(jsonPath("$.chunkText").doesNotExist());
+
+        mockMvc.perform(get("/api/embeddings/status")
+                        .header("Authorization", "Bearer " + rec1Token)
+                        .param("sourceType", "JOB")
+                        .param("sourceId", String.valueOf(jobId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.embedded").value(true));
+
+        mockMvc.perform(get("/api/embeddings/status")
+                        .header("Authorization", "Bearer " + rec2Token)
+                        .param("sourceType", "JOB")
+                        .param("sourceId", String.valueOf(jobId)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/embeddings/status")
+                        .header("Authorization", "Bearer " + candToken)
+                        .param("sourceType", "JOB")
+                        .param("sourceId", String.valueOf(jobId)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/embeddings/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .param("sourceType", "JOB")
+                        .param("sourceId", String.valueOf(jobId)))
+                .andExpect(status().isOk());
+
+        // Deletion synchronization cleanup in MySQL
+        mockMvc.perform(delete("/api/resumes/" + resume.getId())
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isNoContent());
+        assertThat(documentEmbeddingRepository.countBySourceTypeAndSourceId(EmbeddingSourceType.RESUME, resume.getId()))
+                .isZero();
+
+        mockMvc.perform(delete("/api/recruiters/jobs/" + jobId)
+                        .header("Authorization", "Bearer " + rec1Token))
+                .andExpect(status().isNoContent());
+        assertThat(documentEmbeddingRepository.countBySourceTypeAndSourceId(EmbeddingSourceType.JOB, jobId))
+                .isZero();
     }
 
     private void verifyRegisteredEmail(String email) throws Exception {

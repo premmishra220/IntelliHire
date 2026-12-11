@@ -51,6 +51,7 @@ public class OpenApiConfig {
                         new Tag().name("Resume Management").description("PDF/DOCX resume upload, text extraction, and persistence."),
                         new Tag().name("AI Resume Analysis").description("Ollama LLM structured resume summarization, skills extraction, and recommendations."),
                         new Tag().name("AI Interview Questions").description("Grounded Ollama (Llama 3.2) interview question generation for resumes and job postings with persistent rubric history."),
+                        new Tag().name("Document Embeddings").description("Metadata-only synchronization and status endpoints for chunked resume/job embeddings. Raw vectors are never exposed via HTTP APIs."),
                         new Tag().name("Job Management").description("Job description creation, updates, deletion, and keyword/company search."),
                         new Tag().name("Resume Matching").description("Deterministic case-insensitive, word-boundary Java skill matching."),
                         new Tag().name("Semantic AI Matching").description("Evidence-grounded Ollama semantic compatibility scoring and gap analysis."),

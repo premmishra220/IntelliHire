@@ -299,6 +299,39 @@ class ResumeServiceTest {
         verify(auditService).record(eq(AuditAction.RESUME_DELETED), eq("Resume"), eq(44L), any(String.class));
     }
 
+    @Test
+    void uploadAndDeleteResume_synchronizesAndCleansUpEmbeddings() throws Exception {
+        CandidateRepository candidateRepository = mock(CandidateRepository.class);
+        JobApplicationRepository jobApplicationRepository = mock(JobApplicationRepository.class);
+        AuditService auditService = mock(AuditService.class);
+        EmbeddingService embeddingService = mock(EmbeddingService.class);
+        ResumeService fullService = new ResumeService(
+                resumeRepository,
+                resumeParserService,
+                candidateRepository,
+                jobApplicationRepository,
+                auditService,
+                embeddingService,
+                tempStorageDir.toString()
+        );
+
+        byte[] pdfBytes = createSamplePdf("Java Spring Boot developer");
+        MockMultipartFile file = new MockMultipartFile("file", "cv.pdf", "application/pdf", pdfBytes);
+        when(resumeRepository.save(any(Resume.class))).thenAnswer(inv -> {
+            Resume r = inv.getArgument(0);
+            r.setId(88L);
+            return r;
+        });
+
+        Resume uploaded = fullService.uploadResume(file, "Prem", "prem@example.com");
+        verify(embeddingService).syncResumeEmbeddingsSafely(uploaded);
+
+        when(resumeRepository.findById(88L)).thenReturn(Optional.of(uploaded));
+        when(jobApplicationRepository.existsByResumeId(88L)).thenReturn(false);
+        fullService.deleteResume(88L);
+        verify(embeddingService).deleteResumeEmbeddings(88L);
+    }
+
     private byte[] createSamplePdf(String text) throws Exception {
         try (PDDocument document = new PDDocument();
              ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {

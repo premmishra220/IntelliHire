@@ -23,6 +23,7 @@ public class JobDescriptionService {
     private final JobDescriptionRepository jobDescriptionRepository;
     private final RecruiterRepository recruiterRepository;
     private final AuditService auditService;
+    private final EmbeddingService embeddingService;
 
     /**
      * Constructs a {@code JobDescriptionService} with its required repository dependency.
@@ -30,7 +31,7 @@ public class JobDescriptionService {
      * @param jobDescriptionRepository repository used for job description CRUD and search queries
      */
     public JobDescriptionService(JobDescriptionRepository jobDescriptionRepository) {
-        this(jobDescriptionRepository, null, null);
+        this(jobDescriptionRepository, null, null, null);
     }
 
     /**
@@ -40,21 +41,34 @@ public class JobDescriptionService {
             JobDescriptionRepository jobDescriptionRepository,
             RecruiterRepository recruiterRepository
     ) {
-        this(jobDescriptionRepository, recruiterRepository, null);
+        this(jobDescriptionRepository, recruiterRepository, null, null);
     }
 
     /**
      * Constructs a {@code JobDescriptionService} with recruiter ownership resolution and audit logging.
      */
-    @Autowired
     public JobDescriptionService(
             JobDescriptionRepository jobDescriptionRepository,
             RecruiterRepository recruiterRepository,
             AuditService auditService
     ) {
+        this(jobDescriptionRepository, recruiterRepository, auditService, null);
+    }
+
+    /**
+     * Constructs a {@code JobDescriptionService} with recruiter ownership, audit logging, and embedding synchronization.
+     */
+    @Autowired
+    public JobDescriptionService(
+            JobDescriptionRepository jobDescriptionRepository,
+            RecruiterRepository recruiterRepository,
+            AuditService auditService,
+            EmbeddingService embeddingService
+    ) {
         this.jobDescriptionRepository = jobDescriptionRepository;
         this.recruiterRepository = recruiterRepository;
         this.auditService = auditService;
+        this.embeddingService = embeddingService;
     }
 
     /**
@@ -79,6 +93,9 @@ public class JobDescriptionService {
             }
         }
         JobDescription saved = jobDescriptionRepository.save(newJob);
+        if (embeddingService != null) {
+            embeddingService.syncJobEmbeddingsSafely(saved);
+        }
         if (auditService != null) {
             auditService.record(
                     AuditAction.JOB_CREATED,
@@ -133,6 +150,9 @@ public class JobDescriptionService {
         validateJobInput(updatedJob);
         applyNormalizedFields(existingJob, updatedJob);
         JobDescription saved = jobDescriptionRepository.save(existingJob);
+        if (embeddingService != null) {
+            embeddingService.syncJobEmbeddingsSafely(saved);
+        }
         if (auditService != null) {
             auditService.record(
                     AuditAction.JOB_UPDATED,
@@ -157,6 +177,9 @@ public class JobDescriptionService {
         enforceRecruiterOwnership(existingJob);
         String title = existingJob.getJobTitle();
         jobDescriptionRepository.delete(existingJob);
+        if (embeddingService != null) {
+            embeddingService.deleteJobEmbeddings(id);
+        }
         if (auditService != null) {
             auditService.record(
                     AuditAction.JOB_DELETED,

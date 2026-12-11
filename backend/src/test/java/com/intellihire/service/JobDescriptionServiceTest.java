@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -169,5 +170,31 @@ class JobDescriptionServiceTest {
                 .isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(() -> ownedService.deleteJob(50L))
                 .isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
+    void createUpdateAndDeleteJob_synchronizesAndCleansUpEmbeddings() {
+        EmbeddingService embeddingService = mock(EmbeddingService.class);
+        JobDescriptionService syncedService = new JobDescriptionService(
+                jobDescriptionRepository, null, null, embeddingService
+        );
+
+        JobDescription input = new JobDescription("Java Engineer", "Acme", "Build APIs", "Java, MySQL", "2 yrs", "Pune", "Full Time");
+        when(jobDescriptionRepository.save(any(JobDescription.class))).thenAnswer(inv -> {
+            JobDescription j = inv.getArgument(0);
+            if (j.getId() == null) {
+                j.setId(77L);
+            }
+            return j;
+        });
+
+        JobDescription created = syncedService.createJob(input);
+        when(jobDescriptionRepository.findById(77L)).thenReturn(Optional.of(created));
+        JobDescription update = new JobDescription("Senior Java Engineer", "Acme", "Build Spring Boot APIs", "Java, Spring Boot", "3 yrs", "Pune", "Full Time");
+        JobDescription updated = syncedService.updateJob(77L, update);
+        verify(embeddingService, times(2)).syncJobEmbeddingsSafely(updated);
+
+        syncedService.deleteJob(77L);
+        verify(embeddingService).deleteJobEmbeddings(77L);
     }
 }

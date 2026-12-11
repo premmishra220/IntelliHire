@@ -32,26 +32,40 @@ public class CandidateService {
     private final CandidateRepository candidateRepository;
     private final ResumeRepository resumeRepository;
     private final AuditService auditService;
+    private final EmbeddingService embeddingService;
 
     /**
      * Constructs a {@code CandidateService} with its required repositories.
      */
     public CandidateService(CandidateRepository candidateRepository, ResumeRepository resumeRepository) {
-        this(candidateRepository, resumeRepository, null);
+        this(candidateRepository, resumeRepository, null, null);
     }
 
     /**
      * Constructs a {@code CandidateService} with repository and audit dependencies.
      */
-    @Autowired
     public CandidateService(
             CandidateRepository candidateRepository,
             ResumeRepository resumeRepository,
             AuditService auditService
     ) {
+        this(candidateRepository, resumeRepository, auditService, null);
+    }
+
+    /**
+     * Constructs a {@code CandidateService} with repository, audit, and embedding synchronization dependencies.
+     */
+    @Autowired
+    public CandidateService(
+            CandidateRepository candidateRepository,
+            ResumeRepository resumeRepository,
+            AuditService auditService,
+            EmbeddingService embeddingService
+    ) {
         this.candidateRepository = candidateRepository;
         this.resumeRepository = resumeRepository;
         this.auditService = auditService;
+        this.embeddingService = embeddingService;
     }
 
     /**
@@ -242,6 +256,9 @@ public class CandidateService {
 
         resume.setCandidate(candidate);
         resumeRepository.save(resume);
+        if (embeddingService != null) {
+            embeddingService.updateResumeCandidateAssociation(resumeId, candidateId);
+        }
         return toResponseDTO(candidate, resumeRepository.findByCandidateId(candidateId));
     }
 
@@ -281,6 +298,9 @@ public class CandidateService {
 
         resume.setCandidate(null);
         resumeRepository.save(resume);
+        if (embeddingService != null) {
+            embeddingService.updateResumeCandidateAssociation(resumeId, null);
+        }
     }
 
     private Candidate getCandidateEntity(Long id) {
