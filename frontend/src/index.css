@@ -1,0 +1,70 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+:root,
+.dark {
+  --radius: 0.375rem;
+  --background: #0b0d11;
+  --foreground: #f1f3f5;
+  --card: #11141b;
+  --card-foreground: #f1f3f5;
+  --popover: #151821;
+  --popover-foreground: #f1f3f5;
+  --primary: #5b5bd6;
+  --primary-foreground: #ffffff;
+  --secondary: #171b24;
+  --secondary-foreground: #e2e6ee;
+  --muted: #151821;
+  --muted-foreground: #9aa2b1;
+  --accent: #1d2030;
+  --accent-foreground: #d9dcff;
+  --destructive: #dc2626;
+  --destructive-foreground: #fef2f2;
+  --border: #232734;
+  --input: #2c3140;
+  --ring: #5b5bd6;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans text-sm antialiased;
+    min-height: 100vh;
+  }
+}
