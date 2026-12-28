@@ -60,6 +60,26 @@ export interface ResumeSummaryDTO {
   textExtracted: boolean;
 }
 
+export interface ResumeUploadResponseDTO {
+  id: number;
+  candidateName: string | null;
+  email: string | null;
+  originalFileName: string;
+  storedFileName: string;
+  fileType: string;
+  fileSize: number;
+  uploadedAt: string;
+  extractedText: string | null;
+}
+
+export interface UploadResumePayload {
+  file: File;
+  candidateName?: string;
+  email?: string;
+  candidateId?: number;
+  onUploadProgress?: (progressPercent: number) => void;
+}
+
 export interface CandidateDashboardDTO {
   profile: CandidateProfileSummaryDTO;
   applicationStats: CandidateApplicationStatsDTO;

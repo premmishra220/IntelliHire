@@ -1,4 +1,4 @@
-import { AxiosError, AxiosHeaders } from "axios";
+import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from "axios";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   apiClient,
@@ -8,6 +8,7 @@ import {
   registerUnauthorizedHandler,
   setStoredSession,
 } from "@/api/client";
+import { dashboardApi } from "@/api/dashboard";
 
 function makeJwtWithExp(expSeconds: number): string {
   const header = btoa(JSON.stringify({ alg: "HS256", typ: "JWT" }));
@@ -77,5 +78,63 @@ describe("Axios client & JWT storage", () => {
 
     expect(getStoredAccessToken()).toBeNull();
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it("posts multipart FormData with Bearer token when uploading a candidate resume", async () => {
+    const validJwt = makeJwtWithExp(Math.floor(Date.now() / 1000) + 3600);
+    setStoredSession(validJwt);
+
+    const capturedConfigs: InternalAxiosRequestConfig[] = [];
+
+    const adapterSpy = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      capturedConfigs.push(config);
+      return {
+        data: {
+          id: 42,
+          candidateName: "Prem Mishra",
+          email: "user@example.com",
+          originalFileName: "resume.pdf",
+          storedFileName: "uuid.pdf",
+          fileType: "application/pdf",
+          fileSize: 1024,
+          uploadedAt: "2026-12-28T10:00:00",
+          extractedText: "Java Spring Boot",
+        },
+        status: 201,
+        statusText: "Created",
+        headers: {},
+        config,
+      };
+    });
+
+    const originalAdapter = apiClient.defaults.adapter;
+    apiClient.defaults.adapter = adapterSpy;
+
+    const file = new File(["pdf-bytes"], "resume.pdf", { type: "application/pdf" });
+    try {
+      const response = await dashboardApi.uploadResume({
+        file,
+        candidateId: 7,
+        candidateName: "Prem Mishra",
+        email: "user@example.com",
+      });
+      expect(response.id).toBe(42);
+    } finally {
+      apiClient.defaults.adapter = originalAdapter;
+    }
+
+    expect(adapterSpy).toHaveBeenCalledTimes(1);
+    const capturedConfig = capturedConfigs[0];
+    expect(capturedConfig).toBeDefined();
+    expect(capturedConfig.url).toBe("/api/resumes/upload");
+    expect(capturedConfig.method?.toLowerCase()).toBe("post");
+    expect(capturedConfig.data).toBeInstanceOf(FormData);
+    const sentForm = capturedConfig.data as FormData;
+    expect(sentForm.get("file")).toBe(file);
+    expect(sentForm.get("candidateId")).toBe("7");
+    expect(sentForm.get("candidateName")).toBe("Prem Mishra");
+    expect(sentForm.get("email")).toBe("user@example.com");
+    const authHeader = capturedConfig.headers.get("Authorization");
+    expect(authHeader).toBe(`Bearer ${validJwt}`);
   });
 });

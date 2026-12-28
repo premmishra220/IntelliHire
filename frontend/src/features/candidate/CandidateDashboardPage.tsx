@@ -1,8 +1,16 @@
-import { useState } from "react";
+import { type ChangeEvent, type FormEvent, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
-import { Briefcase, FileText, Loader2, RefreshCw } from "lucide-react";
+import {
+  AlertCircle,
+  Briefcase,
+  FileText,
+  Loader2,
+  RefreshCw,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -22,6 +30,13 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -35,6 +50,7 @@ import {
 } from "@/components/ui/table";
 import { formatShortDate } from "@/lib/utils";
 import type { ApplicationStatus } from "@/types/api";
+import type { ResumeSummaryDTO } from "@/types/dashboard";
 
 const candidateProfileSchema = z.object({
   fullName: z.string().trim().max(150, "Full name must not exceed 150 characters").optional(),
@@ -64,6 +80,33 @@ const APPLICATION_STATUSES: Array<{ value: "ALL" | ApplicationStatus; label: str
   { value: "REJECTED", label: "Rejected" },
 ];
 
+const MAX_RESUME_FILE_SIZE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_RESUME_MIME_TYPES = new Set([
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+]);
+
+function validateResumeFile(file: File | null): string | null {
+  if (!file) {
+    return "Please select a PDF or DOCX resume file to upload.";
+  }
+  if (file.size <= 0) {
+    return "The selected file is empty.";
+  }
+  if (file.size > MAX_RESUME_FILE_SIZE_BYTES) {
+    return "File size exceeds the 5 MB maximum limit.";
+  }
+  const lowerName = file.name.trim().toLowerCase();
+  const hasAllowedExtension = lowerName.endsWith(".pdf") || lowerName.endsWith(".docx");
+  if (!hasAllowedExtension) {
+    return "Only PDF and DOCX files are supported.";
+  }
+  if (file.type && !ALLOWED_RESUME_MIME_TYPES.has(file.type.toLowerCase())) {
+    return "Only PDF and DOCX files are supported.";
+  }
+  return null;
+}
+
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) {
     return "0 B";
@@ -81,6 +124,13 @@ export function CandidateDashboardPage() {
   const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<"ALL" | ApplicationStatus>("ALL");
   const [appPage, setAppPage] = useState(0);
+  const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [fileInputKey, setFileInputKey] = useState(0);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [resumeToDelete, setResumeToDelete] = useState<ResumeSummaryDTO | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const dashboardQuery = useQuery({
     queryKey: ["candidate-dashboard"],
@@ -112,6 +162,68 @@ export function CandidateDashboardPage() {
     },
     onError: (error) => {
       toast.error(extractApiErrorMessage(error, "Unable to create candidate profile"));
+    },
+  });
+
+  const resetUploadDialogState = () => {
+    setSelectedFile(null);
+    setUploadError(null);
+    setUploadProgress(0);
+    setFileInputKey((prev) => prev + 1);
+  };
+
+  const uploadResumeMutation = useMutation({
+    mutationFn: (vars: {
+      file: File;
+      candidateId: number;
+      candidateName: string;
+      email: string;
+    }) =>
+      dashboardApi.uploadResume({
+        file: vars.file,
+        candidateId: vars.candidateId,
+        candidateName: vars.candidateName,
+        email: vars.email,
+        onUploadProgress: setUploadProgress,
+      }),
+    onSuccess: async (uploaded) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["candidate-dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["candidate-resumes"] }),
+        queryClient.invalidateQueries({ queryKey: ["vector-search"] }),
+      ]);
+      if (uploaded.extractedText && uploaded.extractedText.trim().length > 0) {
+        toast.success(`Uploaded ${uploaded.originalFileName}`);
+      } else {
+        toast.success(`Uploaded ${uploaded.originalFileName} (stored without extracted text)`);
+      }
+      setUploadDialogOpen(false);
+      resetUploadDialogState();
+    },
+    onError: (error) => {
+      const message = extractApiErrorMessage(error, "Unable to upload resume");
+      setUploadError(message);
+      setUploadProgress(0);
+      toast.error(message);
+    },
+  });
+
+  const deleteResumeMutation = useMutation({
+    mutationFn: (resumeId: number) => dashboardApi.deleteResume(resumeId),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["candidate-dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["candidate-resumes"] }),
+        queryClient.invalidateQueries({ queryKey: ["vector-search"] }),
+      ]);
+      toast.success("Resume deleted");
+      setResumeToDelete(null);
+      setDeleteError(null);
+    },
+    onError: (error) => {
+      const message = extractApiErrorMessage(error, "Unable to delete resume");
+      setDeleteError(message);
+      toast.error(message);
     },
   });
 
@@ -385,11 +497,24 @@ export function CandidateDashboardPage() {
       </section>
 
       <section className="rounded-lg border border-border bg-card">
-        <div className="border-b border-border px-5 py-4">
-          <h2 className="text-base font-semibold text-foreground">Resumes</h2>
-          <p className="text-sm text-muted-foreground">
-            Documents linked to your candidate profile ({uploadedResumes.length}).
-          </p>
+        <div className="flex flex-col gap-3 border-b border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-base font-semibold text-foreground">Resumes</h2>
+            <p className="text-sm text-muted-foreground">
+              Documents linked to your candidate profile ({uploadedResumes.length}).
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => {
+              resetUploadDialogState();
+              setUploadDialogOpen(true);
+            }}
+          >
+            <Upload className="h-4 w-4" />
+            Upload Resume
+          </Button>
         </div>
 
         {uploadedResumes.length === 0 ? (
@@ -409,6 +534,7 @@ export function CandidateDashboardPage() {
                 <TableHead>Size</TableHead>
                 <TableHead>Extraction</TableHead>
                 <TableHead>Uploaded</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -429,12 +555,235 @@ export function CandidateDashboardPage() {
                   <TableCell className="text-xs text-muted-foreground">
                     {formatShortDate(resume.uploadedAt)}
                   </TableCell>
+                  <TableCell className="text-right">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Delete ${resume.originalFileName}`}
+                      onClick={() => {
+                        setDeleteError(null);
+                        setResumeToDelete(resume);
+                      }}
+                      className="text-muted-foreground hover:text-red-400"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      Delete
+                    </Button>
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
         )}
       </section>
+
+      <Dialog
+        open={uploadDialogOpen}
+        onOpenChange={(open) => {
+          if (uploadResumeMutation.isPending) {
+            return;
+          }
+          setUploadDialogOpen(open);
+          if (!open) {
+            resetUploadDialogState();
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Upload Resume</DialogTitle>
+            <DialogDescription>
+              Select a PDF or DOCX file (max 5 MB). Extracted text powers role matching and interview prep.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form
+            onSubmit={(event: FormEvent<HTMLFormElement>) => {
+              event.preventDefault();
+              const validationError = validateResumeFile(selectedFile);
+              if (validationError || !selectedFile) {
+                setUploadError(validationError ?? "Please select a file to upload.");
+                return;
+              }
+              setUploadError(null);
+              setUploadProgress(0);
+              uploadResumeMutation.mutate({
+                file: selectedFile,
+                candidateId: profile.id,
+                candidateName: profile.fullName,
+                email: profile.email,
+              });
+            }}
+            className="space-y-4"
+          >
+            <div className="space-y-2">
+              <Label htmlFor="candidate-resume-file">Resume File (PDF or DOCX)</Label>
+              <Input
+                key={fileInputKey}
+                id="candidate-resume-file"
+                type="file"
+                accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                disabled={uploadResumeMutation.isPending}
+                onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                  const nextFile = event.target.files?.[0] ?? null;
+                  setSelectedFile(nextFile);
+                  if (nextFile) {
+                    setUploadError(validateResumeFile(nextFile));
+                  } else {
+                    setUploadError(null);
+                  }
+                }}
+                className="cursor-pointer file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-1 file:text-xs file:font-medium file:text-foreground"
+              />
+              {selectedFile && (
+                <div className="flex items-center justify-between rounded-md border border-border bg-secondary/40 px-3 py-2 text-xs">
+                  <span className="truncate font-medium text-foreground">{selectedFile.name}</span>
+                  <span className="ml-2 shrink-0 text-muted-foreground tabular-nums">
+                    {formatBytes(selectedFile.size)}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {uploadResumeMutation.isPending && (
+              <div className="space-y-1.5" aria-live="polite">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>
+                    {uploadProgress >= 100
+                      ? "Processing and indexing resume..."
+                      : `Uploading resume (${uploadProgress}%)...`}
+                  </span>
+                  <span className="tabular-nums">{uploadProgress}%</span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label="Resume upload progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={uploadProgress}
+                  className="h-2 w-full overflow-hidden rounded-full bg-secondary"
+                >
+                  <div
+                    className="h-full bg-primary transition-all duration-150"
+                    style={{ width: `${Math.max(uploadProgress, 8)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {uploadError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{uploadError}</span>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={uploadResumeMutation.isPending}
+                onClick={() => {
+                  setUploadDialogOpen(false);
+                  resetUploadDialogState();
+                }}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={uploadResumeMutation.isPending || !selectedFile}>
+                {uploadResumeMutation.isPending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Uploading...
+                  </>
+                ) : (
+                  <>
+                    <Upload className="h-4 w-4" />
+                    Upload
+                  </>
+                )}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(resumeToDelete)}
+        onOpenChange={(open) => {
+          if (deleteResumeMutation.isPending) {
+            return;
+          }
+          if (!open) {
+            setResumeToDelete(null);
+            setDeleteError(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete Resume</DialogTitle>
+            <DialogDescription>
+              Are you sure you want to delete{" "}
+              <span className="font-medium text-foreground">
+                {resumeToDelete?.originalFileName}
+              </span>
+              ? Resumes attached to existing job applications cannot be deleted.
+            </DialogDescription>
+          </DialogHeader>
+
+          {deleteError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{deleteError}</span>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deleteResumeMutation.isPending}
+              onClick={() => {
+                setResumeToDelete(null);
+                setDeleteError(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deleteResumeMutation.isPending}
+              onClick={() => {
+                if (resumeToDelete) {
+                  setDeleteError(null);
+                  deleteResumeMutation.mutate(resumeToDelete.id);
+                }
+              }}
+            >
+              {deleteResumeMutation.isPending ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Deleting...
+                </>
+              ) : (
+                <>
+                  <Trash2 className="h-4 w-4" />
+                  Confirm Delete
+                </>
+              )}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

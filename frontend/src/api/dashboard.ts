@@ -1,4 +1,4 @@
-import { apiClient } from "@/api/client";
+import { apiClient, withAiTimeout } from "@/api/client";
 import type { ApplicationStatus, PagedResponseDTO, Role, UserResponseDTO } from "@/types/api";
 import type {
   AdminDashboardDTO,
@@ -12,6 +12,8 @@ import type {
   RecruiterRequestDTO,
   RecruiterResponseDTO,
   ResumeSummaryDTO,
+  ResumeUploadResponseDTO,
+  UploadResumePayload,
 } from "@/types/dashboard";
 
 export const dashboardApi = {
@@ -46,6 +48,41 @@ export const dashboardApi = {
       { params }
     );
     return data;
+  },
+
+  async uploadResume(payload: UploadResumePayload): Promise<ResumeUploadResponseDTO> {
+    const formData = new FormData();
+    formData.append("file", payload.file);
+    if (payload.candidateName?.trim()) {
+      formData.append("candidateName", payload.candidateName.trim());
+    }
+    if (payload.email?.trim()) {
+      formData.append("email", payload.email.trim());
+    }
+    if (typeof payload.candidateId === "number" && payload.candidateId > 0) {
+      formData.append("candidateId", String(payload.candidateId));
+    }
+
+    const { data } = await apiClient.post<ResumeUploadResponseDTO>(
+      "/api/resumes/upload",
+      formData,
+      withAiTimeout({
+        onUploadProgress: (progressEvent) => {
+          if (!payload.onUploadProgress) {
+            return;
+          }
+          if (typeof progressEvent.total === "number" && progressEvent.total > 0) {
+            const percent = Math.min(100, Math.round((progressEvent.loaded * 100) / progressEvent.total));
+            payload.onUploadProgress(percent);
+          }
+        },
+      })
+    );
+    return data;
+  },
+
+  async deleteResume(resumeId: number): Promise<void> {
+    await apiClient.delete(`/api/resumes/${resumeId}`);
   },
 
   async getRecruiterDashboard(): Promise<RecruiterDashboardDTO> {
