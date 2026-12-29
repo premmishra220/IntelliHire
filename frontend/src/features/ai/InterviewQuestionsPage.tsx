@@ -1,6 +1,14 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ClipboardList, Loader2, RefreshCw } from "lucide-react";
+import {
+  AlertCircle,
+  ChevronDown,
+  ChevronUp,
+  ClipboardList,
+  Loader2,
+  MessageSquareText,
+  RefreshCw,
+} from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -12,6 +20,7 @@ import {
 } from "recharts";
 import { toast } from "sonner";
 import { aiToolsApi } from "@/api/aiTools";
+import { assistantApi } from "@/api/assistant";
 import { extractApiErrorMessage } from "@/api/client";
 import { dashboardApi } from "@/api/dashboard";
 import { useAuth } from "@/auth/AuthContext";
@@ -41,10 +50,39 @@ import {
 import { formatShortDate } from "@/lib/utils";
 import type {
   InterviewGenerationSource,
+  InterviewQuestionItemDTO,
   InterviewQuestionSetResponseDTO,
   QuestionCategory,
   QuestionDifficulty,
 } from "@/types/aiTools";
+import type { AssistantSourceDTO } from "@/types/assistant";
+
+interface QuestionSampleAnswerState {
+  answer: string;
+  model: string;
+  contextSufficient: boolean;
+  sources: AssistantSourceDTO[];
+}
+
+function buildSampleAnswerPrompt(
+  questionItem: InterviewQuestionItemDTO,
+  setContext: InterviewQuestionSetResponseDTO
+): string {
+  const sections = [
+    `Provide a concise, interview-ready sample answer for this ${questionItem.category} (${questionItem.difficulty}) question targeting "${setContext.targetRoleOrTitle}" and skill "${questionItem.relatedSkill}".`,
+    `Question: ${questionItem.question}`,
+  ];
+  if (questionItem.expectedAnswerPoints.length > 0) {
+    sections.push(
+      `Expected answer points: ${questionItem.expectedAnswerPoints.join("; ")}.`
+    );
+  }
+  sections.push(
+    "Keep the answer structured and grounded strictly in the retrieved resume/job context without inventing facts."
+  );
+  const fullPrompt = sections.join("\n");
+  return fullPrompt.length > 1950 ? `${fullPrompt.slice(0, 1947)}...` : fullPrompt;
+}
 
 const ALL_CATEGORIES: QuestionCategory[] = [
   "Technical",
@@ -76,6 +114,10 @@ export function InterviewQuestionsPage() {
   const [historyDifficulty, setHistoryDifficulty] = useState<"ALL" | QuestionDifficulty>("ALL");
   const [activeSet, setActiveSet] = useState<InterviewQuestionSetResponseDTO | null>(null);
   const [inspectedSetId, setInspectedSetId] = useState<number | null>(null);
+  const [sampleAnswers, setSampleAnswers] = useState<Record<number, QuestionSampleAnswerState>>({});
+  const [expandedAnswers, setExpandedAnswers] = useState<Record<number, boolean>>({});
+  const [loadingAnswers, setLoadingAnswers] = useState<Record<number, boolean>>({});
+  const [answerErrors, setAnswerErrors] = useState<Record<number, string>>({});
 
   const candidateResumesQuery = useQuery({
     queryKey: ["interview-cand-resumes"],
@@ -158,6 +200,58 @@ export function InterviewQuestionsPage() {
     setSelectedCategories((prev) =>
       prev.includes(cat) ? prev.filter((item) => item !== cat) : [...prev, cat]
     );
+  };
+
+  const handleGenerateSampleAnswer = async (questionItem: InterviewQuestionItemDTO) => {
+    if (!activeSet || loadingAnswers[questionItem.id]) {
+      return;
+    }
+
+    setLoadingAnswers((prev) => ({ ...prev, [questionItem.id]: true }));
+    setAnswerErrors((prev) => {
+      const next = { ...prev };
+      delete next[questionItem.id];
+      return next;
+    });
+
+    try {
+      const response = await assistantApi.chat({
+        question: buildSampleAnswerPrompt(questionItem, activeSet),
+        topK: 5,
+        minSimilarity: 0,
+        resumeId: activeSet.resumeId ?? undefined,
+        jobId: activeSet.jobId ?? undefined,
+      });
+
+      setSampleAnswers((prev) => ({
+        ...prev,
+        [questionItem.id]: {
+          answer: response.answer,
+          model: response.model,
+          contextSufficient: response.contextSufficient,
+          sources: response.sources,
+        },
+      }));
+      setExpandedAnswers((prev) => ({ ...prev, [questionItem.id]: true }));
+    } catch (error) {
+      const message = extractApiErrorMessage(error, "Unable to generate sample answer");
+      setAnswerErrors((prev) => ({ ...prev, [questionItem.id]: message }));
+      setExpandedAnswers((prev) => ({ ...prev, [questionItem.id]: true }));
+      toast.error(message);
+    } finally {
+      setLoadingAnswers((prev) => ({ ...prev, [questionItem.id]: false }));
+    }
+  };
+
+  const handleToggleSampleAnswer = (questionItem: InterviewQuestionItemDTO) => {
+    if (sampleAnswers[questionItem.id]) {
+      setExpandedAnswers((prev) => ({
+        ...prev,
+        [questionItem.id]: !prev[questionItem.id],
+      }));
+      return;
+    }
+    void handleGenerateSampleAnswer(questionItem);
   };
 
   const displaySet = detailQuery.data ?? activeSet;
@@ -360,58 +454,169 @@ export function InterviewQuestionsPage() {
                 </div>
               </CardHeader>
               <CardContent className="space-y-4 pt-5">
-                {activeSet.questions.map((q) => (
-                  <div
-                    key={q.id}
-                    className="rounded-md border border-border bg-[#0d1016] p-4 space-y-2.5"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        Question {q.questionOrder} · {q.relatedSkill}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <Badge variant="secondary">{q.category}</Badge>
-                        <Badge
-                          variant={
-                            q.difficulty === "HARD"
-                              ? "destructive"
-                              : q.difficulty === "EASY"
-                              ? "success"
-                              : "warning"
-                          }
+                {activeSet.questions.map((q) => {
+                  const cachedAnswer = sampleAnswers[q.id];
+                  const isGeneratingAnswer = Boolean(loadingAnswers[q.id]);
+                  const isAnswerExpanded = Boolean(expandedAnswers[q.id]);
+                  const answerError = answerErrors[q.id];
+
+                  return (
+                    <div
+                      key={q.id}
+                      className="rounded-md border border-border bg-[#0d1016] p-4 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          Question {q.questionOrder} · {q.relatedSkill}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant="secondary">{q.category}</Badge>
+                          <Badge
+                            variant={
+                              q.difficulty === "HARD"
+                                ? "destructive"
+                                : q.difficulty === "EASY"
+                                ? "success"
+                                : "warning"
+                            }
+                          >
+                            {q.difficulty}
+                          </Badge>
+                        </div>
+                      </div>
+                      <p className="text-sm font-medium text-foreground">{q.question}</p>
+                      <p className="text-xs text-muted-foreground">{q.whyGenerated}</p>
+                      {q.expectedAnswerPoints.length > 0 && (
+                        <div className="pt-1">
+                          <p className="text-xs font-medium text-muted-foreground">
+                            Expected Answer Points
+                          </p>
+                          <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-zinc-200">
+                            {q.expectedAnswerPoints.map((pt) => (
+                              <li key={pt}>{pt}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {q.evaluationCriteria.length > 0 && (
+                        <div className="pt-1">
+                          <p className="text-xs font-medium text-muted-foreground">
+                            Evaluation Criteria
+                          </p>
+                          <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
+                            {q.evaluationCriteria.map((cr) => (
+                              <li key={cr}>{cr}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={isGeneratingAnswer}
+                          aria-expanded={cachedAnswer ? isAnswerExpanded : undefined}
+                          onClick={() => handleToggleSampleAnswer(q)}
                         >
-                          {q.difficulty}
-                        </Badge>
+                          {isGeneratingAnswer ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              Generating Answer...
+                            </>
+                          ) : cachedAnswer ? (
+                            isAnswerExpanded ? (
+                              <>
+                                <ChevronUp className="h-3.5 w-3.5" />
+                                Hide Sample Answer
+                              </>
+                            ) : (
+                              <>
+                                <ChevronDown className="h-3.5 w-3.5" />
+                                Show Sample Answer
+                              </>
+                            )
+                          ) : (
+                            <>
+                              <MessageSquareText className="h-3.5 w-3.5" />
+                              Generate Answer
+                            </>
+                          )}
+                        </Button>
+
+                        {cachedAnswer && !isGeneratingAnswer && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void handleGenerateSampleAnswer(q)}
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            Regenerate
+                          </Button>
+                        )}
                       </div>
+
+                      {isAnswerExpanded && (cachedAnswer || answerError) && (
+                        <div className="rounded-md border border-border bg-card/80 p-3.5 space-y-2">
+                          {answerError ? (
+                            <div
+                              role="alert"
+                              className="flex items-start gap-2 text-xs text-red-300"
+                            >
+                              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                              <div className="space-y-1">
+                                <p>{answerError}</p>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => void handleGenerateSampleAnswer(q)}
+                                >
+                                  Retry
+                                </Button>
+                              </div>
+                            </div>
+                          ) : cachedAnswer ? (
+                            <>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-medium text-foreground">
+                                  Sample Answer
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <Badge variant="outline">{cachedAnswer.model}</Badge>
+                                  {!cachedAnswer.contextSufficient && (
+                                    <Badge variant="warning">Limited Context</Badge>
+                                  )}
+                                </div>
+                              </div>
+                              <p className="whitespace-pre-wrap text-xs leading-relaxed text-zinc-200">
+                                {cachedAnswer.answer}
+                              </p>
+                              {cachedAnswer.sources.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                  <span className="text-[11px] text-muted-foreground">
+                                    Sources:
+                                  </span>
+                                  {cachedAnswer.sources.map((src) => (
+                                    <Badge
+                                      key={`${src.sourceType}-${src.sourceId}-${src.chunkIndex}`}
+                                      variant="secondary"
+                                      className="text-[11px]"
+                                    >
+                                      {src.sourceType} #{src.sourceId} · {src.title}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              )}
+                            </>
+                          ) : null}
+                        </div>
+                      )}
                     </div>
-                    <p className="text-sm font-medium text-foreground">{q.question}</p>
-                    <p className="text-xs text-muted-foreground">{q.whyGenerated}</p>
-                    {q.expectedAnswerPoints.length > 0 && (
-                      <div className="pt-1">
-                        <p className="text-xs font-medium text-muted-foreground">
-                          Expected Answer Points
-                        </p>
-                        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-zinc-200">
-                          {q.expectedAnswerPoints.map((pt) => (
-                            <li key={pt}>{pt}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {q.evaluationCriteria.length > 0 && (
-                      <div className="pt-1">
-                        <p className="text-xs font-medium text-muted-foreground">
-                          Evaluation Criteria
-                        </p>
-                        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
-                          {q.evaluationCriteria.map((cr) => (
-                            <li key={cr}>{cr}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </CardContent>
             </Card>
 

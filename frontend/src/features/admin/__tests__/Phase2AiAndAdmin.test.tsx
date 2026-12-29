@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { adminApi } from "@/api/admin";
 import { aiToolsApi } from "@/api/aiTools";
+import { assistantApi } from "@/api/assistant";
 import { authApi } from "@/api/auth";
 import { setStoredSession } from "@/api/client";
 import { AuthProvider } from "@/auth/AuthContext";
@@ -56,6 +57,14 @@ vi.mock("@/api/aiTools", () => ({
     getEmbeddingStatus: vi.fn(),
     syncResumeEmbeddings: vi.fn(),
     syncJobEmbeddings: vi.fn(),
+  },
+}));
+
+vi.mock("@/api/assistant", () => ({
+  assistantApi: {
+    chat: vi.fn(),
+    search: vi.fn(),
+    getHealth: vi.fn(),
   },
 }));
 
@@ -168,6 +177,64 @@ describe("AI tools, Admin moderation, and Audit trail views", () => {
       ).toBeInTheDocument();
       expect(screen.getByText("Category Breakdown")).toBeInTheDocument();
     });
+
+    let resolveChat!: (value: Awaited<ReturnType<typeof assistantApi.chat>>) => void;
+    vi.mocked(assistantApi.chat).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveChat = resolve;
+        })
+    );
+
+    await user.click(screen.getByRole("button", { name: /Generate Answer/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Generating Answer/i })).toBeDisabled();
+    });
+
+    resolveChat({
+      answer: "Spring @Transactional relies on AOP proxies; public self-invocation bypasses proxy interception.",
+      sources: [
+        {
+          sourceType: "JOB",
+          sourceId: 5,
+          candidateId: null,
+          title: "Java Backend Engineer",
+          chunkIndex: 0,
+          similarityScore: 0.88,
+          excerpt: "Spring Boot transactions",
+        },
+      ],
+      model: "llama3.2:3b",
+      retrievedChunks: 1,
+      contextSufficient: true,
+      conversationId: null,
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Spring @Transactional relies on AOP proxies/i)
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Hide Sample Answer/i })).toBeInTheDocument();
+    });
+
+    expect(assistantApi.chat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jobId: 5,
+        question: expect.stringContaining("@Transactional proxy semantics"),
+      })
+    );
+
+    await user.click(screen.getByRole("button", { name: /Hide Sample Answer/i }));
+    expect(
+      screen.queryByText(/Spring @Transactional relies on AOP proxies/i)
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Show Sample Answer/i }));
+    expect(
+      screen.getByText(/Spring @Transactional relies on AOP proxies/i)
+    ).toBeInTheDocument();
+    expect(assistantApi.chat).toHaveBeenCalledTimes(1);
   });
 
   it("syncs embeddings and executes vector similarity search", async () => {
