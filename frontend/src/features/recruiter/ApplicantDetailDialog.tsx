@@ -97,7 +97,7 @@ export function ApplicantDetailDialog({
           </div>
         ) : candidate ? (
           <div className="space-y-5">
-            <div className="grid gap-3 rounded-md border border-border bg-[#0d1016] p-4 text-sm sm:grid-cols-2">
+            <div className="grid gap-3 rounded-md border border-border bg-field p-4 text-sm sm:grid-cols-2">
               <div>
                 <p className="text-xs text-muted-foreground">Phone</p>
                 <p className="mt-0.5 font-medium text-foreground">

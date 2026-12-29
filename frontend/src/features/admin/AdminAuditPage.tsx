@@ -136,7 +136,7 @@ export function AdminAuditPage() {
                 setActionFilter(e.target.value as "ALL" | AuditAction);
                 setPage(0);
               }}
-              className="flex h-9 w-full rounded-md border border-input bg-[#0d1016] px-2.5 text-xs text-foreground"
+              className="flex h-9 w-full rounded-md border border-input bg-field px-2.5 text-xs text-foreground"
             >
               <option value="ALL">All Actions</option>
               {AUDIT_ACTIONS.map((action) => (
@@ -194,7 +194,7 @@ export function AdminAuditPage() {
                 setSortDir(e.target.value as "desc" | "asc");
                 setPage(0);
               }}
-              className="h-9 flex-1 rounded-md border border-input bg-[#0d1016] px-2 text-xs text-foreground"
+              className="h-9 flex-1 rounded-md border border-input bg-field px-2 text-xs text-foreground"
             >
               <option value="desc">Newest First</option>
               <option value="asc">Oldest First</option>
@@ -305,7 +305,7 @@ export function AdminAuditPage() {
           </DialogHeader>
           {selectedLog && (
             <div className="space-y-3 text-sm">
-              <div className="grid gap-3 rounded-md border border-border bg-[#0d1016] p-4 sm:grid-cols-2">
+              <div className="grid gap-3 rounded-md border border-border bg-field p-4 sm:grid-cols-2">
                 <div>
                   <p className="text-xs text-muted-foreground">Actor Email</p>
                   <p className="mt-0.5 font-medium text-foreground">
@@ -334,7 +334,7 @@ export function AdminAuditPage() {
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Description</p>
-                <p className="mt-1 rounded-md border border-border bg-[#0d1016] p-3 text-sm text-foreground">
+                <p className="mt-1 rounded-md border border-border bg-field p-3 text-sm text-foreground">
                   {selectedLog.description}
                 </p>
               </div>

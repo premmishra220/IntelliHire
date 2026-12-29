@@ -163,7 +163,7 @@ export function VectorSearchPage() {
                 id="emb-type"
                 value={syncSourceType}
                 onChange={(e) => setSyncSourceType(e.target.value as EmbeddingSourceType)}
-                className="flex h-9 w-full rounded-md border border-input bg-[#0d1016] px-3 text-sm text-foreground"
+                className="flex h-9 w-full rounded-md border border-input bg-field px-3 text-sm text-foreground"
               >
                 <option value="RESUME">RESUME</option>
                 <option value="JOB">JOB</option>
@@ -222,7 +222,7 @@ export function VectorSearchPage() {
           </div>
 
           {syncStatus && (
-            <div className="grid gap-3 rounded-md border border-border bg-[#0d1016] p-4 text-xs sm:grid-cols-5">
+            <div className="grid gap-3 rounded-md border border-border bg-field p-4 text-xs sm:grid-cols-5">
               <div>
                 <p className="text-muted-foreground">Status</p>
                 <div className="mt-1">
@@ -282,7 +282,7 @@ export function VectorSearchPage() {
                 id="vs-scope"
                 value={scope}
                 onChange={(e) => setScope(e.target.value as SearchScope)}
-                className="flex h-9 w-full rounded-md border border-input bg-[#0d1016] px-3 text-sm text-foreground"
+                className="flex h-9 w-full rounded-md border border-input bg-field px-3 text-sm text-foreground"
               >
                 <option value="SIMILARITY">All Documents</option>
                 <option value="RESUMES">Resumes</option>

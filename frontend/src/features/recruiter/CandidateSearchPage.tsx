@@ -79,7 +79,7 @@ export function CandidateSearchPage() {
               id="cand-search-mode"
               value={searchMode}
               onChange={(e) => setSearchMode(e.target.value as SearchMode)}
-              className="flex h-9 w-full rounded-md border border-input bg-[#0d1016] px-3 text-sm text-foreground"
+              className="flex h-9 w-full rounded-md border border-input bg-field px-3 text-sm text-foreground"
             >
               <option value="ALL">All Candidates</option>
               <option value="NAME">Full Name</option>

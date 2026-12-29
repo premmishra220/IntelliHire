@@ -278,7 +278,7 @@ export function AdminDashboardPage() {
                   setUserRoleFilter(e.target.value as "ALL" | Role);
                   setUserPage(0);
                 }}
-                className="h-8 rounded-md border border-input bg-[#0d1016] px-2.5 text-xs text-foreground"
+                className="h-8 rounded-md border border-input bg-field px-2.5 text-xs text-foreground"
               >
                 <option value="ALL">All Roles</option>
                 <option value="CANDIDATE">Candidate</option>
@@ -292,7 +292,7 @@ export function AdminDashboardPage() {
                   setUserEnabledFilter(e.target.value as "ALL" | "ENABLED" | "DISABLED");
                   setUserPage(0);
                 }}
-                className="h-8 rounded-md border border-input bg-[#0d1016] px-2.5 text-xs text-foreground"
+                className="h-8 rounded-md border border-input bg-field px-2.5 text-xs text-foreground"
               >
                 <option value="ALL">All Accounts</option>
                 <option value="ENABLED">Enabled</option>

@@ -15,9 +15,10 @@ export function App() {
         position="bottom-right"
         toastOptions={{
           style: {
-            background: "#12121a",
-            border: "1px solid rgba(255,255,255,0.1)",
-            color: "#f4f4f6",
+            background: "#141419",
+            border: "1px solid #272730",
+            color: "#f4f4f5",
+            fontSize: "13px",
           },
         }}
       />

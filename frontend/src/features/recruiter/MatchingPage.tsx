@@ -190,7 +190,7 @@ export function MatchingPage() {
                 id="match-resume-picker"
                 value={resumeIdInput}
                 onChange={(e) => setResumeIdInput(e.target.value)}
-                className="flex h-9 w-full rounded-md border border-input bg-[#0d1016] px-3 text-sm text-foreground"
+                className="flex h-9 w-full rounded-md border border-input bg-field px-3 text-sm text-foreground"
               >
                 <option value="">Select a linked resume</option>
                 {availableResumes.map((item) => (
@@ -220,7 +220,7 @@ export function MatchingPage() {
                 id="match-job-picker"
                 value={jobIdInput}
                 onChange={(e) => setJobIdInput(e.target.value)}
-                className="flex h-9 w-full rounded-md border border-input bg-[#0d1016] px-3 text-sm text-foreground"
+                className="flex h-9 w-full rounded-md border border-input bg-field px-3 text-sm text-foreground"
               >
                 <option value="">Select a job posting</option>
                 {availableJobs.map((job) => (
@@ -272,16 +272,16 @@ export function MatchingPage() {
           <CardContent className="h-64 pt-5">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={chartData} margin={{ top: 10, right: 20, left: -12, bottom: 5 }}>
-                <CartesianGrid stroke="#232734" vertical={false} />
+                <CartesianGrid stroke="#23232c" vertical={false} />
                 <XAxis
                   dataKey="metric"
-                  stroke="#9aa2b1"
+                  stroke="#9595a3"
                   fontSize={12}
                   tickLine={false}
                   axisLine={false}
                 />
                 <YAxis
-                  stroke="#9aa2b1"
+                  stroke="#9595a3"
                   fontSize={12}
                   tickLine={false}
                   axisLine={false}
@@ -289,14 +289,14 @@ export function MatchingPage() {
                 />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: "#151821",
-                    border: "1px solid #232734",
+                    backgroundColor: "#141419",
+                    border: "1px solid #23232c",
                     borderRadius: "6px",
                     fontSize: "12px",
-                    color: "#f1f3f5",
+                    color: "#f4f4f5",
                   }}
                 />
-                <Bar dataKey="score" fill="#5b5bd6" radius={[4, 4, 0, 0]} maxBarSize={72} />
+                <Bar dataKey="score" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={72} />
               </BarChart>
             </ResponsiveContainer>
           </CardContent>

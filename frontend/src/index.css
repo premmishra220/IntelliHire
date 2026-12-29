@@ -23,6 +23,7 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-field: var(--field);
 
   --radius-sm: calc(var(--radius) - 2px);
   --radius-md: var(--radius);
@@ -33,25 +34,26 @@
 :root,
 .dark {
   --radius: 0.375rem;
-  --background: #0b0d11;
-  --foreground: #f1f3f5;
-  --card: #11141b;
-  --card-foreground: #f1f3f5;
-  --popover: #151821;
-  --popover-foreground: #f1f3f5;
-  --primary: #5b5bd6;
-  --primary-foreground: #ffffff;
-  --secondary: #171b24;
-  --secondary-foreground: #e2e6ee;
-  --muted: #151821;
-  --muted-foreground: #9aa2b1;
-  --accent: #1d2030;
-  --accent-foreground: #d9dcff;
+  --background: #09090b;
+  --foreground: #f4f4f5;
+  --card: #101014;
+  --card-foreground: #f4f4f5;
+  --popover: #141419;
+  --popover-foreground: #f4f4f5;
+  --primary: #f4f4f5;
+  --primary-foreground: #09090b;
+  --secondary: #18181e;
+  --secondary-foreground: #e4e4e7;
+  --muted: #15151a;
+  --muted-foreground: #9595a3;
+  --accent: #1d1e26;
+  --accent-foreground: #fafafa;
   --destructive: #dc2626;
   --destructive-foreground: #fef2f2;
-  --border: #232734;
-  --input: #2c3140;
-  --ring: #5b5bd6;
+  --border: #23232c;
+  --input: #2c2c36;
+  --ring: #a1a1aa;
+  --field: #0b0b0f;
 }
 
 @layer base {
@@ -61,10 +63,22 @@
 
   html {
     color-scheme: dark;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
   body {
     @apply bg-background text-foreground font-sans text-sm antialiased;
     min-height: 100vh;
   }
+
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: none;
+    border-color: #71717a;
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.08);
+  }
+}
+
+.surface-card {
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.035);
 }

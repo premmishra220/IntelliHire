@@ -96,7 +96,7 @@ export function RegisterPage() {
 
           <div className="space-y-1.5">
             <Label>Account Type</Label>
-            <div className="grid grid-cols-2 rounded-md border border-border bg-[#0d1016] p-1">
+            <div className="grid grid-cols-2 rounded-md border border-border bg-field p-1">
               {SELF_REGISTER_ROLES.map((option) => {
                 const active = selectedRole === option.value;
                 return (
@@ -107,8 +107,8 @@ export function RegisterPage() {
                     className={cn(
                       "rounded px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer",
                       active
-                        ? "bg-secondary text-foreground"
-                        : "text-muted-foreground hover:text-foreground"
+                        ? "bg-zinc-100 text-zinc-950 shadow-xs"
+                        : "text-zinc-400 hover:text-zinc-100"
                     )}
                   >
                     {option.label}

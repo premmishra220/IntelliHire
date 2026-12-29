@@ -445,7 +445,7 @@ export function InterviewQuestionsPage() {
                 id="iq-mode"
                 value={mode}
                 onChange={(e) => setMode(e.target.value as InterviewGenerationSource)}
-                className="flex h-9 w-full rounded-md border border-input bg-[#0d1016] px-3 text-sm text-foreground"
+                className="flex h-9 w-full rounded-md border border-input bg-field px-3 text-sm text-foreground"
               >
                 {(user?.role === "CANDIDATE" || user?.role === "ADMIN") && (
                   <option value="RESUME">Resume Based</option>
@@ -465,7 +465,7 @@ export function InterviewQuestionsPage() {
                     id="iq-resume-id"
                     value={resumeIdInput}
                     onChange={(e) => setResumeIdInput(e.target.value)}
-                    className="flex h-9 w-full rounded-md border border-input bg-[#0d1016] px-3 text-sm text-foreground"
+                    className="flex h-9 w-full rounded-md border border-input bg-field px-3 text-sm text-foreground"
                   >
                     <option value="">Select resume</option>
                     {ownedResumes.map((r) => (
@@ -495,7 +495,7 @@ export function InterviewQuestionsPage() {
                     id="iq-job-id"
                     value={jobIdInput}
                     onChange={(e) => setJobIdInput(e.target.value)}
-                    className="flex h-9 w-full rounded-md border border-input bg-[#0d1016] px-3 text-sm text-foreground"
+                    className="flex h-9 w-full rounded-md border border-input bg-field px-3 text-sm text-foreground"
                   >
                     <option value="">Select job posting</option>
                     {ownedJobs.map((j) => (
@@ -540,7 +540,7 @@ export function InterviewQuestionsPage() {
                 id="iq-difficulty"
                 value={difficulty}
                 onChange={(e) => setDifficulty(e.target.value as "MIXED" | QuestionDifficulty)}
-                className="flex h-9 w-full rounded-md border border-input bg-[#0d1016] px-3 text-sm text-foreground"
+                className="flex h-9 w-full rounded-md border border-input bg-field px-3 text-sm text-foreground"
               >
                 {DIFFICULTIES.map((level) => (
                   <option key={level} value={level}>
@@ -563,8 +563,8 @@ export function InterviewQuestionsPage() {
                     onClick={() => toggleCategory(cat)}
                     className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                       active
-                        ? "border-primary bg-accent text-accent-foreground"
-                        : "border-border bg-[#0d1016] text-muted-foreground hover:text-foreground"
+                        ? "border-zinc-300 bg-zinc-100 text-zinc-950"
+                        : "border-border bg-field text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
                     }`}
                   >
                     {cat}
@@ -612,7 +612,7 @@ export function InterviewQuestionsPage() {
                   return (
                     <div
                       key={q.id}
-                      className="rounded-md border border-border bg-[#0d1016] p-4 space-y-2.5"
+                      className="rounded-md border border-border bg-field p-4 space-y-2.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-medium text-muted-foreground">
@@ -779,16 +779,16 @@ export function InterviewQuestionsPage() {
                       data={categoryBreakdownData}
                       margin={{ top: 8, right: 12, left: -20, bottom: 8 }}
                     >
-                      <CartesianGrid stroke="#232734" vertical={false} />
+                      <CartesianGrid stroke="#23232c" vertical={false} />
                       <XAxis
                         dataKey="category"
-                        stroke="#9aa2b1"
+                        stroke="#9595a3"
                         fontSize={11}
                         tickLine={false}
                         axisLine={false}
                       />
                       <YAxis
-                        stroke="#9aa2b1"
+                        stroke="#9595a3"
                         fontSize={11}
                         tickLine={false}
                         axisLine={false}
@@ -796,14 +796,14 @@ export function InterviewQuestionsPage() {
                       />
                       <Tooltip
                         contentStyle={{
-                          backgroundColor: "#151821",
-                          border: "1px solid #232734",
+                          backgroundColor: "#141419",
+                          border: "1px solid #23232c",
                           borderRadius: "6px",
                           fontSize: "12px",
-                          color: "#f1f3f5",
+                          color: "#f4f4f5",
                         }}
                       />
-                      <Bar dataKey="count" fill="#5b5bd6" radius={[4, 4, 0, 0]} maxBarSize={48} />
+                      <Bar dataKey="count" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={48} />
                     </BarChart>
                   </ResponsiveContainer>
                 </CardContent>
@@ -829,7 +829,7 @@ export function InterviewQuestionsPage() {
               setHistoryDifficulty(e.target.value as "ALL" | QuestionDifficulty);
               setHistoryPage(0);
             }}
-            className="h-8 rounded-md border border-input bg-[#0d1016] px-2.5 text-xs text-foreground"
+            className="h-8 rounded-md border border-input bg-field px-2.5 text-xs text-foreground"
           >
             <option value="ALL">All Difficulties</option>
             <option value="EASY">EASY</option>
@@ -938,7 +938,7 @@ export function InterviewQuestionsPage() {
           ) : detailQuery.data ? (
             <div className="space-y-3">
               {detailQuery.data.questions.map((q) => (
-                <div key={q.id} className="rounded-md border border-border bg-[#0d1016] p-3.5 space-y-1.5">
+                <div key={q.id} className="rounded-md border border-border bg-field p-3.5 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-medium text-muted-foreground">
                       #{q.questionOrder} · {q.relatedSkill}

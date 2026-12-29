@@ -26,7 +26,7 @@ export function SourceCitationsList({ sources, compact = false }: SourceCitation
           return (
             <div
               key={`${src.sourceType}-${src.sourceId}-${src.chunkIndex}-${idx}`}
-              className="rounded-md border border-border bg-[#0d1016] p-3 text-left"
+              className="rounded-md border border-border bg-field p-3 text-left"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">

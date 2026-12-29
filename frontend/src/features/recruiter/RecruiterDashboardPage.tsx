@@ -392,7 +392,7 @@ export function RecruiterDashboardPage() {
                   setJobActiveFilter(e.target.value as "ALL" | "ACTIVE" | "PAUSED");
                   setJobPage(0);
                 }}
-                className="h-8 rounded-md border border-input bg-[#0d1016] px-2.5 text-xs text-foreground"
+                className="h-8 rounded-md border border-input bg-field px-2.5 text-xs text-foreground"
               >
                 <option value="ALL">All Statuses</option>
                 <option value="ACTIVE">Active</option>
@@ -489,7 +489,7 @@ export function RecruiterDashboardPage() {
                   setAppStatusFilter(e.target.value as "ALL" | ApplicationStatus);
                   setAppPage(0);
                 }}
-                className="h-8 rounded-md border border-input bg-[#0d1016] px-2.5 text-xs text-foreground"
+                className="h-8 rounded-md border border-input bg-field px-2.5 text-xs text-foreground"
               >
                 <option value="ALL">All Stages</option>
                 {APPLICATION_STATUS_OPTIONS.map((status) => (
@@ -557,7 +557,7 @@ export function RecruiterDashboardPage() {
                                 status: e.target.value as ApplicationStatus,
                               })
                             }
-                            className="h-8 rounded-md border border-input bg-[#0d1016] px-2 text-xs text-foreground"
+                            className="h-8 rounded-md border border-input bg-field px-2 text-xs text-foreground"
                           >
                             {APPLICATION_STATUS_OPTIONS.map((status) => (
                               <option key={status} value={status}>

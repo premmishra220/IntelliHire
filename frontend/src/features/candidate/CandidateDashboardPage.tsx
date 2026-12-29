@@ -435,7 +435,7 @@ export function CandidateDashboardPage() {
                 setStatusFilter(e.target.value as "ALL" | ApplicationStatus);
                 setAppPage(0);
               }}
-              className="h-8 rounded-md border border-input bg-[#0d1016] px-2.5 text-xs text-foreground"
+              className="h-8 rounded-md border border-input bg-field px-2.5 text-xs text-foreground"
             >
               {APPLICATION_STATUSES.map((item) => (
                 <option key={item.value} value={item.value}>

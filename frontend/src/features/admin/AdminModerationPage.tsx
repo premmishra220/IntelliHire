@@ -197,7 +197,7 @@ export function AdminModerationPage() {
                   setJobActiveFilter(e.target.value as "ALL" | "ACTIVE" | "PAUSED");
                   setJobPage(0);
                 }}
-                className="h-8 rounded-md border border-input bg-[#0d1016] px-2.5 text-xs text-foreground"
+                className="h-8 rounded-md border border-input bg-field px-2.5 text-xs text-foreground"
               >
                 <option value="ALL">All Statuses</option>
                 <option value="ACTIVE">Active</option>
@@ -507,19 +507,19 @@ export function AdminModerationPage() {
           <div className="h-60 pt-2">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={funnelChartData} margin={{ top: 8, right: 12, left: -20, bottom: 0 }}>
-                <CartesianGrid stroke="#232734" vertical={false} />
-                <XAxis dataKey="stage" stroke="#9aa2b1" fontSize={12} tickLine={false} axisLine={false} />
-                <YAxis stroke="#9aa2b1" fontSize={12} tickLine={false} axisLine={false} allowDecimals={false} />
+                <CartesianGrid stroke="#23232c" vertical={false} />
+                <XAxis dataKey="stage" stroke="#9595a3" fontSize={12} tickLine={false} axisLine={false} />
+                <YAxis stroke="#9595a3" fontSize={12} tickLine={false} axisLine={false} allowDecimals={false} />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: "#151821",
-                    border: "1px solid #232734",
+                    backgroundColor: "#141419",
+                    border: "1px solid #23232c",
                     borderRadius: "6px",
                     fontSize: "12px",
-                    color: "#f1f3f5",
+                    color: "#f4f4f5",
                   }}
                 />
-                <Bar dataKey="count" fill="#5b5bd6" radius={[4, 4, 0, 0]} maxBarSize={48} />
+                <Bar dataKey="count" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={48} />
               </BarChart>
             </ResponsiveContainer>
           </div>

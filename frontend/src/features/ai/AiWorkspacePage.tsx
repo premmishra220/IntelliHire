@@ -477,7 +477,7 @@ export function AiWorkspacePage() {
                           type="button"
                           disabled={chatMutation.isPending}
                           onClick={() => handleSuggestedClick(prompt)}
-                          className="rounded-md border border-border bg-[#0d1016] px-3 py-2.5 text-left text-xs text-zinc-200 transition-colors hover:border-primary/60 hover:bg-secondary cursor-pointer disabled:opacity-50"
+                          className="rounded-md border border-border bg-field px-3 py-2.5 text-left text-xs text-zinc-200 transition-colors hover:border-zinc-500 hover:bg-secondary cursor-pointer disabled:opacity-50"
                         >
                           {prompt}
                         </button>
@@ -491,7 +491,7 @@ export function AiWorkspacePage() {
                     if (msg.role === "user") {
                       return (
                         <div key={msg.id} className="flex justify-end">
-                          <div className="max-w-[82%] rounded-md border border-[#34395c] bg-accent px-4 py-2.5 text-sm text-foreground">
+                          <div className="max-w-[82%] rounded-md border border-zinc-700/80 bg-zinc-800/75 px-4 py-2.5 text-sm text-zinc-100">
                             <p className="mb-1 text-xs font-medium text-muted-foreground">You</p>
                             <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
                           </div>
@@ -514,7 +514,7 @@ export function AiWorkspacePage() {
                     return (
                       <div
                         key={msg.id}
-                        className="max-w-[90%] space-y-3 rounded-md border border-border bg-[#0d1016] px-4 py-3"
+                        className="max-w-[90%] space-y-3 rounded-md border border-border bg-field px-4 py-3"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs font-medium text-muted-foreground">
@@ -564,7 +564,7 @@ export function AiWorkspacePage() {
                     type="button"
                     disabled={chatMutation.isPending}
                     onClick={() => handleSuggestedClick(prompt)}
-                    className="shrink-0 rounded-md border border-border bg-[#0d1016] px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground cursor-pointer disabled:opacity-50"
+                    className="shrink-0 rounded-md border border-border bg-field px-2.5 py-1 text-xs text-muted-foreground hover:border-zinc-600 hover:text-foreground cursor-pointer disabled:opacity-50"
                   >
                     {prompt}
                   </button>
@@ -574,7 +574,7 @@ export function AiWorkspacePage() {
 
             <form
               onSubmit={chatForm.handleSubmit(sendQuestion)}
-              className="space-y-3 border-t border-border bg-[#0d1016] p-4"
+              className="space-y-3 border-t border-border bg-field p-4"
               noValidate
             >
               <div className="flex flex-wrap items-center gap-4 text-xs">
@@ -664,7 +664,7 @@ export function AiWorkspacePage() {
                 <Label htmlFor="search-sourceType">Source</Label>
                 <select
                   id="search-sourceType"
-                  className="flex h-9 w-full rounded-md border border-input bg-[#0d1016] px-3 text-sm text-foreground"
+                  className="flex h-9 w-full rounded-md border border-input bg-field px-3 text-sm text-foreground"
                   {...searchForm.register("sourceType")}
                 >
                   <option value="ALL">All</option>

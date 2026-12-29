@@ -169,7 +169,7 @@ export function JobRankingsPage() {
               id="ranking-job-select"
               value={selectedJobId ?? ""}
               onChange={(e) => handleJobChange(Number(e.target.value))}
-              className="h-9 rounded-md border border-input bg-[#0d1016] px-3 text-sm text-foreground"
+              className="h-9 rounded-md border border-input bg-field px-3 text-sm text-foreground"
             >
               {ownedJobs.map((job) => (
                 <option key={job.id} value={job.id}>
@@ -206,7 +206,7 @@ export function JobRankingsPage() {
                 setStatusFilter(e.target.value as "ALL" | ApplicationStatus);
                 setPage(0);
               }}
-              className="flex h-9 w-full rounded-md border border-input bg-[#0d1016] px-3 text-sm text-foreground"
+              className="flex h-9 w-full rounded-md border border-input bg-field px-3 text-sm text-foreground"
             >
               {STATUS_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -225,7 +225,7 @@ export function JobRankingsPage() {
                 setSortBy(e.target.value as RankingSortField);
                 setPage(0);
               }}
-              className="flex h-9 w-full rounded-md border border-input bg-[#0d1016] px-3 text-sm text-foreground"
+              className="flex h-9 w-full rounded-md border border-input bg-field px-3 text-sm text-foreground"
             >
               {SORT_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -244,7 +244,7 @@ export function JobRankingsPage() {
                 setSortDir(e.target.value as "asc" | "desc");
                 setPage(0);
               }}
-              className="flex h-9 w-full rounded-md border border-input bg-[#0d1016] px-3 text-sm text-foreground"
+              className="flex h-9 w-full rounded-md border border-input bg-field px-3 text-sm text-foreground"
             >
               <option value="desc">Highest First</option>
               <option value="asc">Lowest First</option>
@@ -252,7 +252,7 @@ export function JobRankingsPage() {
           </div>
 
           <div className="flex items-end">
-            <label className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-md border border-border bg-[#0d1016] px-3 text-xs font-medium text-foreground">
+            <label className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-md border border-border bg-field px-3 text-xs font-medium text-foreground">
               <input
                 type="checkbox"
                 checked={includeSemantic}
