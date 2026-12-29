@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -64,24 +64,173 @@ interface QuestionSampleAnswerState {
   sources: AssistantSourceDTO[];
 }
 
+function deduplicateSources(sources: AssistantSourceDTO[]): AssistantSourceDTO[] {
+  const unique = new Map<string, AssistantSourceDTO>();
+  for (const src of sources) {
+    const key =
+      typeof src.sourceId === "number" && src.sourceId > 0
+        ? `${src.sourceType}:${src.sourceId}`
+        : `${src.sourceType}:${src.title.trim().toLowerCase()}`;
+    const existing = unique.get(key);
+    if (!existing || src.similarityScore > existing.similarityScore) {
+      unique.set(key, src);
+    }
+  }
+  return Array.from(unique.values());
+}
+
 function buildSampleAnswerPrompt(
   questionItem: InterviewQuestionItemDTO,
   setContext: InterviewQuestionSetResponseDTO
 ): string {
   const sections = [
-    `Provide a concise, interview-ready sample answer for this ${questionItem.category} (${questionItem.difficulty}) question targeting "${setContext.targetRoleOrTitle}" and skill "${questionItem.relatedSkill}".`,
+    `Respond in the FIRST PERSON ("I", "my") as the candidate speaking naturally in an interview for "${setContext.targetRoleOrTitle}" (${questionItem.category}, ${questionItem.difficulty}, focus skill: ${questionItem.relatedSkill}).`,
     `Question: ${questionItem.question}`,
   ];
   if (questionItem.expectedAnswerPoints.length > 0) {
     sections.push(
-      `Expected answer points: ${questionItem.expectedAnswerPoints.join("; ")}.`
+      `Expected answer points to weave in naturally: ${questionItem.expectedAnswerPoints.join("; ")}.`
     );
   }
   sections.push(
-    "Keep the answer structured and grounded strictly in the retrieved resume/job context without inventing facts."
+    [
+      "Formatting & Tone:",
+      '- Speak confidently and naturally ("I used...", "In my project..."), never in third person ("The candidate...", "The project utilized...").',
+      "- Structure the response with short paragraphs and bullet points (- ) highlighting key technical decisions and impact.",
+      "- Ground every technology, project, and claim strictly in the retrieved resume/job context without inventing facts.",
+    ].join("\n")
   );
-  const fullPrompt = sections.join("\n");
+  const fullPrompt = sections.join("\n\n");
   return fullPrompt.length > 1950 ? `${fullPrompt.slice(0, 1947)}...` : fullPrompt;
+}
+
+function renderInlineFormatting(text: string): ReactNode[] {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((token, index) => {
+    if (token.startsWith("**") && token.endsWith("**") && token.length > 4) {
+      return (
+        <strong key={index} className="font-semibold text-foreground">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (token.startsWith("`") && token.endsWith("`") && token.length > 2) {
+      return (
+        <code
+          key={index}
+          className="rounded bg-secondary px-1 py-0.5 font-mono text-[11px] text-zinc-100"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    }
+    return <Fragment key={index}>{token}</Fragment>;
+  });
+}
+
+function FormattedSampleAnswer({ content }: { content: string }) {
+  const lines = content.split(/\r?\n/);
+  const blocks: ReactNode[] = [];
+  let paragraphLines: string[] = [];
+  let bulletItems: string[] = [];
+  let orderedItems: string[] = [];
+  let keyCounter = 0;
+
+  const flushParagraph = () => {
+    if (paragraphLines.length === 0) {
+      return;
+    }
+    const text = paragraphLines.join(" ").trim();
+    if (text.length > 0) {
+      blocks.push(
+        <p key={`p-${keyCounter++}`} className="text-xs leading-relaxed text-zinc-200">
+          {renderInlineFormatting(text)}
+        </p>
+      );
+    }
+    paragraphLines = [];
+  };
+
+  const flushBullets = () => {
+    if (bulletItems.length === 0) {
+      return;
+    }
+    blocks.push(
+      <ul key={`ul-${keyCounter++}`} className="list-disc space-y-1 pl-4 text-xs leading-relaxed text-zinc-200">
+        {bulletItems.map((item, idx) => (
+          <li key={idx}>{renderInlineFormatting(item)}</li>
+        ))}
+      </ul>
+    );
+    bulletItems = [];
+  };
+
+  const flushOrdered = () => {
+    if (orderedItems.length === 0) {
+      return;
+    }
+    blocks.push(
+      <ol key={`ol-${keyCounter++}`} className="list-decimal space-y-1 pl-4 text-xs leading-relaxed text-zinc-200">
+        {orderedItems.map((item, idx) => (
+          <li key={idx}>{renderInlineFormatting(item)}</li>
+        ))}
+      </ol>
+    );
+    orderedItems = [];
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flushParagraph();
+      flushBullets();
+      flushOrdered();
+      continue;
+    }
+
+    const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+    if (headingMatch) {
+      flushParagraph();
+      flushBullets();
+      flushOrdered();
+      blocks.push(
+        <p key={`h-${keyCounter++}`} className="text-xs font-semibold text-foreground pt-1">
+          {renderInlineFormatting(headingMatch[1])}
+        </p>
+      );
+      continue;
+    }
+
+    const bulletMatch = trimmed.match(/^(?:[-*]|\u2022)\s+(.+)$/);
+    if (bulletMatch) {
+      flushParagraph();
+      flushOrdered();
+      bulletItems.push(bulletMatch[1]);
+      continue;
+    }
+
+    const orderedMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+    if (orderedMatch) {
+      flushParagraph();
+      flushBullets();
+      orderedItems.push(orderedMatch[1]);
+      continue;
+    }
+
+    flushBullets();
+    flushOrdered();
+    paragraphLines.push(trimmed);
+  }
+
+  flushParagraph();
+  flushBullets();
+  flushOrdered();
+
+  if (blocks.length === 0) {
+    return <p className="text-xs leading-relaxed text-zinc-200">{content}</p>;
+  }
+
+  return <div className="space-y-2">{blocks}</div>;
 }
 
 const ALL_CATEGORIES: QuestionCategory[] = [
@@ -229,7 +378,7 @@ export function InterviewQuestionsPage() {
           answer: response.answer,
           model: response.model,
           contextSufficient: response.contextSufficient,
-          sources: response.sources,
+          sources: deduplicateSources(response.sources),
         },
       }));
       setExpandedAnswers((prev) => ({ ...prev, [questionItem.id]: true }));
@@ -591,17 +740,15 @@ export function InterviewQuestionsPage() {
                                   )}
                                 </div>
                               </div>
-                              <p className="whitespace-pre-wrap text-xs leading-relaxed text-zinc-200">
-                                {cachedAnswer.answer}
-                              </p>
+                              <FormattedSampleAnswer content={cachedAnswer.answer} />
                               {cachedAnswer.sources.length > 0 && (
                                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
                                   <span className="text-[11px] text-muted-foreground">
                                     Sources:
                                   </span>
-                                  {cachedAnswer.sources.map((src) => (
+                                  {deduplicateSources(cachedAnswer.sources).map((src) => (
                                     <Badge
-                                      key={`${src.sourceType}-${src.sourceId}-${src.chunkIndex}`}
+                                      key={`${src.sourceType}-${src.sourceId}-${src.title}`}
                                       variant="secondary"
                                       className="text-[11px]"
                                     >

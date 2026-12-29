@@ -193,7 +193,8 @@ describe("AI tools, Admin moderation, and Audit trail views", () => {
     });
 
     resolveChat({
-      answer: "Spring @Transactional relies on AOP proxies; public self-invocation bypasses proxy interception.",
+      answer:
+        "In my project, I used **@Transactional** at the service layer.\n\n- **Proxy semantics:** External calls enter the Spring AOP proxy cleanly.\n- I avoided self-invocation so rollback rules applied reliably.",
       sources: [
         {
           sourceType: "JOB",
@@ -204,35 +205,44 @@ describe("AI tools, Admin moderation, and Audit trail views", () => {
           similarityScore: 0.88,
           excerpt: "Spring Boot transactions",
         },
+        {
+          sourceType: "JOB",
+          sourceId: 5,
+          candidateId: null,
+          title: "Java Backend Engineer",
+          chunkIndex: 1,
+          similarityScore: 0.79,
+          excerpt: "Database isolation and rollbacks",
+        },
       ],
       model: "llama3.2:3b",
-      retrievedChunks: 1,
+      retrievedChunks: 2,
       contextSufficient: true,
       conversationId: null,
     });
 
     await waitFor(() => {
-      expect(
-        screen.getByText(/Spring @Transactional relies on AOP proxies/i)
-      ).toBeInTheDocument();
+      expect(screen.getByText(/@Transactional/i, { selector: "strong" })).toBeInTheDocument();
+      expect(screen.getByText(/External calls enter the Spring AOP proxy cleanly/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/JOB #5 · Java Backend Engineer/i)).toHaveLength(1);
       expect(screen.getByRole("button", { name: /Hide Sample Answer/i })).toBeInTheDocument();
     });
 
     expect(assistantApi.chat).toHaveBeenCalledWith(
       expect.objectContaining({
         jobId: 5,
-        question: expect.stringContaining("@Transactional proxy semantics"),
+        question: expect.stringMatching(/FIRST PERSON[\s\S]*@Transactional proxy semantics/i),
       })
     );
 
     await user.click(screen.getByRole("button", { name: /Hide Sample Answer/i }));
     expect(
-      screen.queryByText(/Spring @Transactional relies on AOP proxies/i)
+      screen.queryByText(/External calls enter the Spring AOP proxy cleanly/i)
     ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Show Sample Answer/i }));
     expect(
-      screen.getByText(/Spring @Transactional relies on AOP proxies/i)
+      screen.getByText(/External calls enter the Spring AOP proxy cleanly/i)
     ).toBeInTheDocument();
     expect(assistantApi.chat).toHaveBeenCalledTimes(1);
   });
